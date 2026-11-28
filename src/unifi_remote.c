@@ -498,8 +498,7 @@ static int legacy_apply(ssh_session_t *session, const unifi_workdir_t *wd) {
 
     int rc = ERROR_NONE;
     int exit_status = -1;
-    char ssh_cmd[8192];
-    ssh_cmd[0] = ' ';
+    char ssh_cmd[8192] = {0};
     char *out = NULL;
     char *err = NULL;
     size_t out_len = 0;
@@ -541,8 +540,7 @@ static int ipc_apply(ssh_session_t *session, const unifi_workdir_t *wd, unifi_ip
     int rc = ERROR_NONE;
     int move_rc = -1;
     
-    char ssh_cmd[8192];
-    ssh_cmd[0] = ' ';
+    char ssh_cmd[8192] = {0};
     char lcm_payload_path[PATH_MAX];
     char sound_payload_path[PATH_MAX];
     
