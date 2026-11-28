@@ -2,10 +2,36 @@
 
 #include "third_party/unity/unity.h"
 #include "mocks/mock_paho.h"
+#include "support/test_helpers.h"
 #include "config_types.h"
+#include "logger.h"
 #include "mqtt.h"
+#include "utils.h"
 
+#include <fcntl.h>
+#include <linux/limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+static char g_tmp_dir[128];
+
+static int redirect_stderr_start(const char *capture_path) {
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    int fd = open(capture_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    TEST_ASSERT_TRUE(fd >= 0);
+    TEST_ASSERT_TRUE(dup2(fd, STDERR_FILENO) >= 0);
+    close(fd);
+    return saved;
+}
+
+static void redirect_stderr_end(int saved_fd) {
+    fflush(stderr);
+    TEST_ASSERT_TRUE(dup2(saved_fd, STDERR_FILENO) >= 0);
+    close(saved_fd);
+}
 
 static int g_on_connect_calls = 0;
 static bool g_last_reconnect_flag = false;
@@ -50,17 +76,34 @@ void setUp(void) {
     g_on_disconnect_calls = 0;
     g_last_disconnect_user = NULL;
 
+    log_set_level(LOG_LEVEL_INFO);
     mqtt_set_on_connect(NULL, NULL);
     mqtt_set_on_disconnect(NULL, NULL);
+    TEST_ASSERT_TRUE(test_make_temp_dir(g_tmp_dir, sizeof(g_tmp_dir)));
 }
 
 void tearDown(void) {
-    /* Reset static `connected` inside src/mqtt.c via its registered conn_lost callback */
-    if (g_mock_paho.cb_conn_lost) {
-        g_mock_paho.cb_conn_lost(NULL, "test teardown");
-    }
     mqtt_set_on_connect(NULL, NULL);
     mqtt_set_on_disconnect(NULL, NULL);
+    mqtt_disconnect();
+    test_remove_dir_recursive(g_tmp_dir);
+}
+
+void test_mqtt_init_null_config_returns_false(void) {
+    char cap[PATH_MAX];
+    snprintf(cap, sizeof(cap), "%s/init_null.log", g_tmp_dir);
+
+    int saved = redirect_stderr_start(cap);
+    bool ok = mqtt_init(NULL);
+    redirect_stderr_end(saved);
+
+    TEST_ASSERT_FALSE(ok);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_paho.create_calls);
+
+    char *out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "[ERROR]"));
+    free(out);
 }
 
 void test_mqtt_init_success_and_create_failure(void) {
@@ -109,6 +152,7 @@ void test_mqtt_connect_with_credentials_and_lwt_and_callbacks(void) {
     TEST_ASSERT_FALSE(g_mock_paho.last_has_ssl);
 
     TEST_ASSERT_EQUAL_INT(1, g_on_connect_calls);
+    TEST_ASSERT_FALSE(g_last_reconnect_flag);
     TEST_ASSERT_EQUAL_PTR(&user_ctx, g_last_connect_user);
 
     /* Calling mqtt_loop again while connected must NOT reconnect */
@@ -145,6 +189,7 @@ void test_mqtt_reconnect_backoff_and_unexpected_disconnect(void) {
     mqtt_loop(100);
     TEST_ASSERT_EQUAL_UINT(2, g_mock_paho.connect_calls);
     TEST_ASSERT_EQUAL_INT(1, g_on_connect_calls);
+    TEST_ASSERT_FALSE(g_last_reconnect_flag);
 
     /* Simulate unexpected disconnect (including NULL cause) */
     g_mock_paho.cb_conn_lost(NULL, NULL);
@@ -152,6 +197,122 @@ void test_mqtt_reconnect_backoff_and_unexpected_disconnect(void) {
     mqtt_loop(100);
     TEST_ASSERT_EQUAL_UINT(3, g_mock_paho.connect_calls);
     TEST_ASSERT_EQUAL_INT(2, g_on_connect_calls);
+    TEST_ASSERT_TRUE(g_last_reconnect_flag);
+}
+
+void test_mqtt_first_connect_vs_reconnect_logging_and_flags(void) {
+    config_mqtt_t cfg = make_mqtt_cfg();
+    mqtt_set_on_connect(on_connect_cb, NULL);
+    TEST_ASSERT_TRUE(mqtt_init(&cfg));
+
+    char cap_init_fail[PATH_MAX];
+    char cap_first_ok[PATH_MAX];
+    char cap_reconn_fail[PATH_MAX];
+    char cap_reconn_ok[PATH_MAX];
+    snprintf(cap_init_fail, sizeof(cap_init_fail), "%s/init_fail.log", g_tmp_dir);
+    snprintf(cap_first_ok, sizeof(cap_first_ok), "%s/first_ok.log", g_tmp_dir);
+    snprintf(cap_reconn_fail, sizeof(cap_reconn_fail), "%s/reconn_fail.log", g_tmp_dir);
+    snprintf(cap_reconn_ok, sizeof(cap_reconn_ok), "%s/reconn_ok.log", g_tmp_dir);
+
+    /* 1. Initial broker unavailable -> logs "MQTT connect failed" without duplicate [ERROR] */
+    g_mock_paho.connect_rc = MQTTCLIENT_FAILURE;
+    int saved = redirect_stderr_start(cap_init_fail);
+    mqtt_loop(100);
+    redirect_stderr_end(saved);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(0, g_on_connect_calls);
+
+    char *out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap_init_fail, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "MQTT connect failed rc=-1 to tcp://127.0.0.1:1883"));
+    TEST_ASSERT_NULL(strstr(out, "[ERROR] MQTT"));
+    TEST_ASSERT_NULL(strstr(out, "MQTT reconnect failed"));
+    free(out);
+
+    /* 2. First successful connection after retry -> logs "Connected:" and reconnect=false */
+    g_mock_paho.fake_time += 5;
+    g_mock_paho.connect_rc = MQTTCLIENT_SUCCESS;
+    saved = redirect_stderr_start(cap_first_ok);
+    mqtt_loop(100);
+    redirect_stderr_end(saved);
+    TEST_ASSERT_EQUAL_UINT(2, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(1, g_on_connect_calls);
+    TEST_ASSERT_FALSE(g_last_reconnect_flag);
+
+    out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap_first_ok, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "Connected: tcp://127.0.0.1:1883 (client_id=test-client)"));
+    TEST_ASSERT_NULL(strstr(out, "Reconnected:"));
+    free(out);
+
+    /* 3. Drop connection and fail first reconnect -> logs "MQTT reconnect failed" */
+    g_mock_paho.cb_conn_lost(NULL, "broker restart");
+    g_mock_paho.fake_time += 5;
+    g_mock_paho.connect_rc = MQTTCLIENT_FAILURE;
+    saved = redirect_stderr_start(cap_reconn_fail);
+    mqtt_loop(100);
+    redirect_stderr_end(saved);
+    TEST_ASSERT_EQUAL_UINT(3, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(1, g_on_connect_calls);
+
+    out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap_reconn_fail, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "MQTT reconnect failed rc=-1 to tcp://127.0.0.1:1883"));
+    TEST_ASSERT_NULL(strstr(out, "[ERROR] MQTT"));
+    free(out);
+
+    /* 4. Reconnect succeeds -> logs "Reconnected:" and reconnect=true */
+    g_mock_paho.fake_time += 5;
+    g_mock_paho.connect_rc = MQTTCLIENT_SUCCESS;
+    saved = redirect_stderr_start(cap_reconn_ok);
+    mqtt_loop(100);
+    redirect_stderr_end(saved);
+    TEST_ASSERT_EQUAL_UINT(4, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(2, g_on_connect_calls);
+    TEST_ASSERT_TRUE(g_last_reconnect_flag);
+
+    out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap_reconn_ok, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "Reconnected: tcp://127.0.0.1:1883 (client_id=test-client)"));
+    free(out);
+}
+
+void test_mqtt_disconnect_resets_state_and_handles_null_client(void) {
+    /* Calling mqtt_disconnect() with no active client must be safe */
+    int user_ctx = 42;
+    mqtt_set_on_disconnect(on_disconnect_cb, &user_ctx);
+    mqtt_disconnect();
+    TEST_ASSERT_EQUAL_INT(1, g_on_disconnect_calls);
+    TEST_ASSERT_EQUAL_PTR(&user_ctx, g_last_disconnect_user);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_paho.disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_paho.destroy_calls);
+
+    /* Connect, disconnect cleanly, and verify second disconnect is a safe no-op on client */
+    config_mqtt_t cfg = make_mqtt_cfg();
+    mqtt_set_on_connect(on_connect_cb, &user_ctx);
+    TEST_ASSERT_TRUE(mqtt_init(&cfg));
+    mqtt_loop(100);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(1, g_on_connect_calls);
+    TEST_ASSERT_FALSE(g_last_reconnect_flag);
+
+    mqtt_disconnect();
+    TEST_ASSERT_EQUAL_INT(2, g_on_disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.destroy_calls);
+
+    mqtt_disconnect();
+    TEST_ASSERT_EQUAL_INT(3, g_on_disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.disconnect_calls);
+    TEST_ASSERT_EQUAL_UINT(1, g_mock_paho.destroy_calls);
+
+    /* Re-init and mqtt_loop without advancing fake_time or calling cb_conn_lost -> connects immediately with reconnect=false */
+    TEST_ASSERT_TRUE(mqtt_init(&cfg));
+    g_last_reconnect_flag = true; /* sentinel to prove false is actively passed */
+    mqtt_loop(100);
+    TEST_ASSERT_EQUAL_UINT(2, g_mock_paho.connect_calls);
+    TEST_ASSERT_EQUAL_INT(2, g_on_connect_calls);
+    TEST_ASSERT_FALSE(g_last_reconnect_flag);
 }
 
 void test_mqtt_tls_requires_cafile_and_sets_ssl_options(void) {
@@ -244,10 +405,13 @@ void test_mqtt_subscribe_publish_and_incoming_messages(void) {
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_mqtt_init_null_config_returns_false);
     RUN_TEST(test_mqtt_init_success_and_create_failure);
     RUN_TEST(test_mqtt_set_last_will_validation);
     RUN_TEST(test_mqtt_connect_with_credentials_and_lwt_and_callbacks);
     RUN_TEST(test_mqtt_reconnect_backoff_and_unexpected_disconnect);
+    RUN_TEST(test_mqtt_first_connect_vs_reconnect_logging_and_flags);
+    RUN_TEST(test_mqtt_disconnect_resets_state_and_handles_null_client);
     RUN_TEST(test_mqtt_tls_requires_cafile_and_sets_ssl_options);
     RUN_TEST(test_mqtt_subscribe_publish_and_incoming_messages);
 
