@@ -485,11 +485,18 @@ void test_fetch_state_success_and_failures(void) {
     TEST_ASSERT_EQUAL_INT(ERROR_SSH_COMMAND_FAILED, unifi_fetch_state(mock_ssh_fake_session(), &st));
     g_fail_fetch_2 = false;
 
-    /* Non-zero remote IPC exit status */
+    /* Non-zero remote IPC exit status (lcm_rc != 0 and sound_rc != 0) */
     g_lcm_ipc_rc = 1;
     TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_APPLY_FAILED, unifi_fetch_state(mock_ssh_fake_session(), &st));
     TEST_ASSERT_NULL(st.lcm_gui_json);
     TEST_ASSERT_NULL(st.sounds_leds_json);
+    g_lcm_ipc_rc = 0;
+
+    g_snd_ipc_rc = 2;
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_APPLY_FAILED, unifi_fetch_state(mock_ssh_fake_session(), &st));
+    TEST_ASSERT_NULL(st.lcm_gui_json);
+    TEST_ASSERT_NULL(st.sounds_leds_json);
+    g_snd_ipc_rc = 0;
 }
 
 /* ===== Defect 1 Regression Tests: Staging & Apply Error Propagation ===== */

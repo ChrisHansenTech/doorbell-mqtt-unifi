@@ -33,6 +33,8 @@ static void ha_on_connect(bool reconnect, void *user)
         }
     }
 
+    state_applied_free(&last_applied);
+
     status_set_availability(true);
 }
 

@@ -44,7 +44,10 @@ static bool inq_push_locked(const char *topic, int topicLen, const void *payload
     tcopy[tlen] = '\0';
 
     char *pcopy = (char*)malloc(payloadLen + 1);
-    if(!pcopy) return false;
+    if (!pcopy) {
+        free(tcopy);
+        return false;
+    }
     memcpy(pcopy, payload, payloadLen);
     pcopy[payloadLen] = '\0';
 

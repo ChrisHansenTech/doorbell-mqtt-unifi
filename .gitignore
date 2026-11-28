@@ -1,8 +1,10 @@
 # ---- Build artifacts ----
 /bin/
 /bin-cov/
+/bin-san/
 /build/
 /build-cov/
+/build-san/
 /coverage/
 *.gcda
 *.gcno
