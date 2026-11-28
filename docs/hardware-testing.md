@@ -115,5 +115,3 @@ The behaviors below are **temporary limitations or known defects** in the curren
    TCP connection establishment enforces a fixed 10-second timeout, but established `libssh2` session operations (handshake, auth, remote command execution, and SCP transfers) do not yet call `libssh2_session_set_timeout()`.
 2. **Custom profile directory command in Docker**:
    `command_apply_custom()` currently builds profile paths relative to `./profiles` instead of `DOORBELL_PROFILES_DIR` (`/profiles`). Testing custom directory applies inside Docker may fail with `ERROR_PROFILE_NOT_FOUND` unless `/app/profiles` exists.
-3. **Downloaded `profile.json` `loop` field and empty `ring_button.file` (Scenario 5)**:
-   `unifi_profile_read_from_lcm_gui_conf()` does not currently read `"loop"` from `ubnt_lcm_gui.conf`, so downloaded profiles always write `"loop": false`. Additionally, asset download currently requires `ring_button.file` to be non-empty.
