@@ -132,6 +132,8 @@ static bool profile_state_compute_hash(const profile_state_t *state, char out_ha
         return false;
     }
 
+    EVP_MD_CTX_free(ctx);
+
     for (size_t i = 0; i < digest_len; i++) {
         sprintf(out_hash + (i * 2), "%02x", digest[i]);
     }

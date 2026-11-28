@@ -947,6 +947,7 @@ int unifi_fetch_state(ssh_session_t *session, unifi_ipc_raw_t *out_state) {
 
     if (lcm_rc != ERROR_NONE || sound_rc != ERROR_NONE) {
         rc = ERROR_PROFILE_APPLY_FAILED;
+        goto cleanup;
     }
 
     out_state->lcm_gui_json = lcm_out;

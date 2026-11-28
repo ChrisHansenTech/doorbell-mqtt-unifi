@@ -8,6 +8,9 @@ COVDIR  := coverage
 ifeq ($(BUILD),coverage)
 OBJDIR  ?= build-cov
 BINDIR  ?= bin-cov
+else ifeq ($(BUILD),san)
+OBJDIR  ?= build-san
+BINDIR  ?= bin-san
 else
 OBJDIR  ?= build
 BINDIR  ?= bin
@@ -181,8 +184,9 @@ GENDEP := -MMD -MP
 OPT_RELEASE  := -O2 -DNDEBUG -D_POSIX_C_SOURCE=200809L
 OPT_DEBUG    := -O0 -g3 -fno-omit-frame-pointer -fno-inline -DDEBUG -D_POSIX_C_SOURCE=200809L
 OPT_COVERAGE := $(OPT_DEBUG) --coverage
+OPT_SAN      := $(OPT_DEBUG) -fsanitize=address,undefined -fno-sanitize-recover=all
 
-# Default (release) unless BUILD=debug/coverage or target 'debug'/'coverage' is used
+# Default (release) unless BUILD=debug/coverage/san or target 'debug'/'coverage'/'test-san' is used
 CFLAGS  ?= $(CSTD) $(WARN) $(GENDEP) $(INCLUDES) $(PAHO_CFLAGS) $(SSH2_CFLAGS)
 # Allow CI/Docker to append flags without clobbering defaults
 CFLAGS  += $(EXTRA_CFLAGS)
@@ -193,6 +197,7 @@ LDLIBS  ?= $(PAHO_LIBS) $(SSH2_LIBS) -lpthread -lcrypto
 # ===== Phony targets =====
 .PHONY: all release debug run clean distclean print dirs \
         test test-bin test-unit test-integration test-smoke \
+        test-san test-san-build test-san-clean \
         coverage coverage-build coverage-clean lint check
 
 all: release
@@ -203,13 +208,17 @@ release: dirs $(BINDIR)/$(TARGET)
 debug: CFLAGS += $(OPT_DEBUG)
 debug: dirs $(BINDIR)/$(TARGET)
 
-# Allow `make BUILD=debug` and `make BUILD=coverage` too
+# Allow `make BUILD=debug`, `make BUILD=coverage`, and `make BUILD=san` too
 ifeq ($(BUILD),debug)
 CFLAGS += $(OPT_DEBUG)
 endif
 ifeq ($(BUILD),coverage)
 CFLAGS  += $(OPT_COVERAGE)
 LDFLAGS += --coverage
+endif
+ifeq ($(BUILD),san)
+CFLAGS  += $(OPT_SAN)
+LDFLAGS += -fsanitize=address,undefined
 endif
 
 # ===== Link =====
@@ -297,6 +306,18 @@ $(BINDIR)/test_smoke_%: $(CORE_OBJS) $(UNITY_OBJ) $(TEST_SUPPORT_OBJS) $(OBJDIR)
 $(BINDIR)/test_%: $(CORE_OBJS) $(UNITY_OBJ) $(TEST_SUPPORT_OBJS) $(OBJDIR)/tests/test_%.o | $(BINDIR)
 	$(CC) $(LDFLAGS) $(CORE_OBJS) $(UNITY_OBJ) $(TEST_SUPPORT_OBJS) $(OBJDIR)/tests/test_$*.o -o $@ $(LDLIBS)
 
+# ===== Sanitizers (ASan + LSan + UBSan) =====
+SAN_ENV := ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+
+test-san-clean:
+	@$(RM) -r build-san bin-san
+
+test-san-build:
+	$(MAKE) test-bin BUILD=san
+
+test-san: test-san-clean
+	$(SAN_ENV) $(MAKE) test BUILD=san
+
 # ===== Coverage =====
 coverage-clean:
 	@$(RM) -r build-cov bin-cov $(COVDIR)
@@ -330,10 +351,10 @@ lint:
 check: lint test release
 
 clean:
-	@$(RM) -r $(OBJDIR) build-cov $(COVDIR)
+	@$(RM) -r $(OBJDIR) build-cov build-san $(COVDIR)
 
 distclean: clean
-	@$(RM) -r $(BINDIR) bin-cov
+	@$(RM) -r $(BINDIR) bin-cov bin-san
 
 print:
 	@echo "TARGET:  $(TARGET)"

@@ -273,6 +273,8 @@ static void config_load_presets(config_preset_t *preset_cfg, const cJSON *preset
         char *display_name = strdup(name);
         char *dir = strdup(directory);
         if (!display_name || !dir) {
+            free(display_name);
+            free(dir);
             free(key_name);
             LOG_ERROR("Out of memory duplicating preset mapping at index %zu", i);
             goto fail;
@@ -363,6 +365,8 @@ static void config_load_sfx_presets(config_sfx_preset_t *sfx_cfg, const cJSON *p
         char *display_name = strdup(name);
         char *filename = strdup(file);
         if (!display_name || !filename) {
+            free(display_name);
+            free(filename);
             free(key_name);
             LOG_ERROR("Out of memory duplicating sfx preset mapping at index %zu", i);
             goto fail;
@@ -631,6 +635,7 @@ bool config_load(const char *filename, config_t *cfg) {
     }
 
     if (!config_load_mqtt(&cfg->mqtt_cfg, mqtt)) {
+        cJSON_Delete(root);
         return false;
     }
 
@@ -656,6 +661,7 @@ bool config_load(const char *filename, config_t *cfg) {
     }
 
     if (!config_load_unifi(&cfg->unifi_cfg, unifi)) {
+        cJSON_Delete(root);
         return false;
     }
 
@@ -667,6 +673,7 @@ bool config_load(const char *filename, config_t *cfg) {
     }
     
     if (!config_load_ssh(&cfg->ssh_cfg, ssh)) {
+        cJSON_Delete(root);
         return false;
     }
 

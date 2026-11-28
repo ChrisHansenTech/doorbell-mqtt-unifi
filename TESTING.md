@@ -101,6 +101,17 @@ make test-bin
 ./bin/test_config
 ```
 
+### Run sanitizers (ASan + LSan + UBSan)
+
+```bash
+make test-san           # Clean, build with ASan/UBSan into build-san/ & bin-san/, and run all suites
+make test-san SUITE=test_state  # Run a single suite under sanitizers
+make test-san-build     # Compile sanitizer-instrumented binaries only (build-san/, bin-san/)
+make test-san-clean     # Remove build-san/ and bin-san/
+```
+
+Sanitizer builds use the isolated `BUILD=san` configuration (`-fsanitize=address,undefined -fno-sanitize-recover=all` with `ASAN_OPTIONS=detect_leaks=1` and `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`) and never contaminate normal `release`, `debug`, or `coverage` builds.
+
 ### Run linting, static analysis, tests, and release build together
 
 ```bash
