@@ -112,10 +112,12 @@ bool profiles_repo_create_temp_profile_dir(char *out_dir, size_t out_len) {
         return false;
     }
     
-    if (!out_dir) {
-        LOG_ERROR("Invalid parameters: out_dir=%p", (void*)out_dir);
+    if (!out_dir || out_len == 0) {
+        LOG_ERROR("Invalid parameters: out_dir=%p out_len=%zu", (void*)out_dir, out_len);
         return false;
     }
+
+    out_dir[0] = '\0';
 
     char temp_path[PATH_MAX];
 
@@ -130,7 +132,11 @@ bool profiles_repo_create_temp_profile_dir(char *out_dir, size_t out_len) {
     }
 
     char template[PATH_MAX];
-    snprintf(template, sizeof(template), "%s/tmp/download_XXXXXX", g_profiles_dir);
+    int tmpl_len = snprintf(template, sizeof(template), "%s/tmp/download_XXXXXX", g_profiles_dir);
+    if (tmpl_len < 0 || (size_t)tmpl_len >= sizeof(template)) {
+        LOG_ERROR("Download temp path template exceeds maximum length");
+        return false;
+    }
     
     char *temp_dir = mkdtemp(template);
 
@@ -141,8 +147,12 @@ bool profiles_repo_create_temp_profile_dir(char *out_dir, size_t out_len) {
 
     int len = snprintf(out_dir, out_len, "%s", temp_dir);
 
-    if ((size_t)len < strlen(temp_dir)) {
+    if (len < 0 || (size_t)len >= out_len) {
         LOG_ERROR("Download temp path was truncated");
+        out_dir[0] = '\0';
+        if (!utils_delete_directory(temp_dir)) {
+            LOG_WARN("Failed to clean up truncated temp directory '%s'", temp_dir);
+        }
         return false;
     }
 
@@ -155,43 +165,60 @@ bool profiles_repo_rename_temp_profile_dir(const char *temp_dir, time_t *time, b
         return false;
     }
 
-    if (!temp_dir) {
-        LOG_ERROR("Invalid parameters: temp_dir=%p", (void*)temp_dir);
+    if (!temp_dir || !time || !out_dir || out_dir_len == 0 || !out_path || out_path_len == 0) {
+        LOG_ERROR("Invalid parameters: temp_dir=%p time=%p out_dir=%p out_dir_len=%zu out_path=%p out_path_len=%zu",
+                  (void*)temp_dir, (void*)time, (void*)out_dir, out_dir_len, (void*)out_path, out_path_len);
         return false;
     }
+
+    out_dir[0] = '\0';
+    out_path[0] = '\0';
 
     char ts[32];
     utils_build_timestamp_dir(time, ts, sizeof(ts));
 
-    snprintf(out_dir, out_dir_len, "%s", ts);
+    int dir_len = snprintf(out_dir, out_dir_len, "%s", ts);
+    if (dir_len < 0 || (size_t)dir_len >= out_dir_len) {
+        LOG_ERROR("Output directory buffer too small (required=%zu, available=%zu)", strlen(ts) + 1, out_dir_len);
+        out_dir[0] = '\0';
+        return false;
+    }
 
     char download_path[PATH_MAX];
     char final_path[PATH_MAX];
 
     if (!utils_build_path(download_path, sizeof(download_path), g_profiles_dir, partial ? "partial" : "downloads")) {
         LOG_ERROR("Failed to build path '%s/%s'", g_profiles_dir, partial ? "partial" : "downloads");
-        return false;
-    }
-
-    if (!utils_create_directory(download_path)) {
-        LOG_ERROR("Failed to create directory '%s'", download_path);
+        out_dir[0] = '\0';
         return false;
     }
 
     if (!utils_build_path(final_path, sizeof(final_path), download_path, ts)) {
         LOG_ERROR("Failed to build path '%s/%s'", download_path, ts);
+        out_dir[0] = '\0';
+        return false;
+    }
+
+    int path_len = snprintf(out_path, out_path_len, "%s", final_path);
+    if (path_len < 0 || (size_t)path_len >= out_path_len) {
+        LOG_ERROR("Output path buffer too small (required=%zu, available=%zu)", strlen(final_path) + 1, out_path_len);
+        out_dir[0] = '\0';
+        out_path[0] = '\0';
+        return false;
+    }
+
+    if (!utils_create_directory(download_path)) {
+        LOG_ERROR("Failed to create directory '%s'", download_path);
+        out_dir[0] = '\0';
+        out_path[0] = '\0';
         return false;
     }
 
     if (rename(temp_dir, final_path) != 0) {
         LOG_ERROR("Failed to rename directory '%s' to '%s'", temp_dir, final_path);
+        out_dir[0] = '\0';
+        out_path[0] = '\0';
         return false;
-    }
-
-    int len = snprintf(out_path, out_path_len, "%s", final_path);
-
-    if ((size_t)len < strlen(final_path)) {
-        LOG_WARN("Out value of '%s' was truncated from '%s'", out_path, final_path);
     }
     
     return true;

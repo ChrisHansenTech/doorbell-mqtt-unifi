@@ -189,18 +189,21 @@ void command_download_assets(const mqtt_router_ctx_t *ctx, const char *payload, 
   (void)payloadLen;
 
   bool partial_download = true;
+  bool renamed = false;
   time_t now = time(NULL);
   char iso_timestamp[25];
   char local_path[PATH_MAX];
   char temp_path[PATH_MAX] = {0};
-  char final_dir[PATH_MAX];
-  char final_path[PATH_MAX];
+  char final_dir[PATH_MAX] = {0};
+  char final_path[PATH_MAX] = {0};
   unifi_profile_t profile;
 
   status_set_state("downloading");
 
   if (!profiles_repo_create_temp_profile_dir(temp_path, sizeof(temp_path))) {
     HA_ERR(ERROR_PROFILE_DOWNLOAD_FAILED, "Failed to create temp path");
+    status_set_state("idle");
+    return;
   }
 
   error_return_t ssh_err = {0};
@@ -236,6 +239,7 @@ void command_download_assets(const mqtt_router_ctx_t *ctx, const char *payload, 
     goto cleanup;
   }
 
+  renamed = true;
   status_clear_error();
 
 cleanup:
@@ -244,14 +248,18 @@ cleanup:
   }
 
   if (partial_download) {
-    if (!profiles_repo_rename_temp_profile_dir(temp_path, &now, partial_download, final_dir, sizeof(final_dir),final_path, sizeof(final_path))) {
-        HA_ERR(ERROR_PROFILE_DOWNLOAD_FAILED, "Failed to rename download temp path");
+    if (!profiles_repo_rename_temp_profile_dir(temp_path, &now, partial_download, final_dir, sizeof(final_dir), final_path, sizeof(final_path))) {
+      HA_ERR(ERROR_PROFILE_DOWNLOAD_FAILED, "Failed to rename download temp path");
+    } else {
+      renamed = true;
     }
   }
 
-  utils_build_iso_timestamp(&now, iso_timestamp, sizeof(iso_timestamp));
+  if (renamed) {
+    utils_build_iso_timestamp(&now, iso_timestamp, sizeof(iso_timestamp));
+    status_set_last_download(final_dir, final_path, iso_timestamp);
+  }
 
-  status_set_last_download(final_dir, final_path, iso_timestamp);
   status_set_state("idle");
 }
 
@@ -285,7 +293,9 @@ void command_test_config(const mqtt_router_ctx_t *ctx, const char *payload, size
 }
 
 void command_play_sfx_preset(const mqtt_router_ctx_t *ctx, const char *payload, size_t payloadLen) {
-    (void)payloadLen;
+    if (!ctx || !ctx->sfx_ctx || !payload || payloadLen == 0) {
+        return;
+    }
 
     status_set_sfx_preset_selected(payload);
     status_set_state("uploading");
@@ -295,8 +305,8 @@ void command_play_sfx_preset(const mqtt_router_ctx_t *ctx, const char *payload, 
     const config_sfx_preset_item_t *sfx = unifi_sfx_resolve_sfx(payload, ctx->sfx_ctx);
 
     if (!sfx) {
-        HA_ERRF(4401, "SFX preset '%s' was not found", payload);
-        return;
+        HA_ERRF(ERROR_SFX_PRESET_NOT_FOUND, "SFX preset '%s' was not found", payload);
+        goto cleanup;
     }
 
     error_return_t ssh_err = {0};
@@ -327,6 +337,10 @@ cleanup:
 void command_validate_profile(const mqtt_router_ctx_t *ctx, const char *payload, size_t payloadLen) {
     (void)payload;
     (void)payloadLen;
+
+    if (!ctx || !ctx->unifi_cfg) {
+        return;
+    }
 
     status_set_state("validating");
 
@@ -363,7 +377,8 @@ void command_validate_profile(const mqtt_router_ctx_t *ctx, const char *payload,
     }
 
     if (!unifi_ipc_parse_validate_response(&ipc_state, &active_state)) {
-        HA_ERR(rc, "Failed to parse IPC response");
+        HA_ERR(ERROR_STATE_PARSE_FAILED, "Failed to parse IPC response");
+        status_set_validate_profile("unknown", "", "", "", iso_timestamp);
         goto cleanup;
     }
 

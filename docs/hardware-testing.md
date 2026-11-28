@@ -113,11 +113,9 @@ The behaviors below are **temporary limitations or known defects** in the curren
 
 1. **Post-connect SSH session/command/SCP timeouts**:
    TCP connection establishment enforces a fixed 10-second timeout, but established `libssh2` session operations (handshake, auth, remote command execution, and SCP transfers) do not yet call `libssh2_session_set_timeout()`.
-2. **Remaining non-SSH early-return stuck Home Assistant status**:
-   SSH connection failures across all commands now return **Status** to `idle`, but certain non-SSH early-return paths (such as missing SFX preset in **SFX presets** or missing `last_applied.json` in **Reapply last profile**) may still leave **Status** in `uploading` or `validating` until another command completes.
-3. **Custom profile directory command in Docker**:
+2. **Custom profile directory command in Docker**:
    `command_apply_custom()` currently builds profile paths relative to `./profiles` instead of `DOORBELL_PROFILES_DIR` (`/profiles`). Testing custom directory applies inside Docker may fail with `ERROR_PROFILE_NOT_FOUND` unless `/app/profiles` exists.
-4. **Downloaded `profile.json` `loop` field and empty `ring_button.file` (Scenario 5)**:
+3. **Downloaded `profile.json` `loop` field and empty `ring_button.file` (Scenario 5)**:
    `unifi_profile_read_from_lcm_gui_conf()` does not currently read `"loop"` from `ubnt_lcm_gui.conf`, so downloaded profiles always write `"loop": false`. Additionally, asset download currently requires `ring_button.file` to be non-empty.
-5. **Button entity discovery `state_topic` metadata**:
+4. **Button entity discovery `state_topic` metadata**:
    MQTT discovery payloads for Home Assistant `button` entities currently include an unintended `state_topic` field. Home Assistant ignores it on button entities, though it is visible when inspecting raw discovery JSON on the broker.

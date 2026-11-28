@@ -913,6 +913,118 @@ void test_command_default_asset_failure_preserves_state_and_allows_retry(void) {
     cJSON_Delete(err);
 }
 
+void test_command_play_sfx_preset_guards_and_missing_preset_recovery(void) {
+    /* Invalid args ignored with zero MQTT publishes */
+    command_play_sfx_preset(NULL, "Chime", 5);
+    mqtt_router_ctx_t no_sfx_ctx = g_ctx;
+    no_sfx_ctx.sfx_ctx = NULL;
+    command_play_sfx_preset(&no_sfx_ctx, "Chime", 5);
+    command_play_sfx_preset(&g_ctx, NULL, 5);
+    command_play_sfx_preset(&g_ctx, "Chime", 0);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_mqtt.publish_count);
+
+    /* Missing SFX preset must report ERROR_SFX_PRESET_NOT_FOUND and reset status/selection */
+    command_play_sfx_preset(&g_ctx, "DoesNotExist", 12);
+    const mock_mqtt_publish_t *status_pub = mock_mqtt_find_last_publish("/status");
+    TEST_ASSERT_NOT_NULL(status_pub);
+    TEST_ASSERT_EQUAL_STRING("idle", status_pub->payload);
+
+    const mock_mqtt_publish_t *sfx_pub = mock_mqtt_find_last_publish("/sfxpreset/selected");
+    TEST_ASSERT_NOT_NULL(sfx_pub);
+    TEST_ASSERT_EQUAL_STRING("none", sfx_pub->payload);
+
+    const mock_mqtt_publish_t *err_pub = mock_mqtt_find_last_publish("/last_error");
+    TEST_ASSERT_NOT_NULL(err_pub);
+    cJSON *err = cJSON_Parse(err_pub->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_SFX_PRESET_NOT_FOUND, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
+void test_command_validate_profile_guards_and_parse_failure_error(void) {
+    /* NULL ctx and NULL unifi_cfg ignored with zero MQTT publishes */
+    command_validate_profile(NULL, "PRESS", 5);
+    mqtt_router_ctx_t no_unifi_ctx = g_ctx;
+    no_unifi_ctx.unifi_cfg = NULL;
+    command_validate_profile(&no_unifi_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_mqtt.publish_count);
+
+    /* Malformed IPC JSON must publish ERROR_STATE_PARSE_FAILED (not 0), "unknown", and "idle" */
+    g_ipc_val_lcm = "{bad json";
+    command_validate_profile(&g_ctx, "PRESS", 5);
+
+    const mock_mqtt_publish_t *status_pub = mock_mqtt_find_last_publish("/status");
+    TEST_ASSERT_NOT_NULL(status_pub);
+    TEST_ASSERT_EQUAL_STRING("idle", status_pub->payload);
+
+    const mock_mqtt_publish_t *val_pub = mock_mqtt_find_last_publish("/profile_validation");
+    TEST_ASSERT_NOT_NULL(val_pub);
+    TEST_ASSERT_EQUAL_STRING("unknown", val_pub->payload);
+
+    const mock_mqtt_publish_t *err_pub = mock_mqtt_find_last_publish("/last_error");
+    TEST_ASSERT_NOT_NULL(err_pub);
+    cJSON *err = cJSON_Parse(err_pub->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
+void test_command_download_assets_temp_dir_and_rename_failure_recovery(void) {
+    /* 1. Temp-dir creation failure (repo uninitialized): must abort before SSH, skip last_download, set idle */
+    profiles_repo_shutdown();
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    g_mock_ssh.exec_cb = cmd_exec_cb;
+    g_mock_ssh.upload_cb = cmd_upload_cb;
+    g_mock_ssh.download_cb = cmd_download_cb;
+
+    command_download_assets(&g_ctx, "PRESS", 5);
+
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/state"));
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/attributes"));
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_DOWNLOAD_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* 2. Complete-download rename failure (blocking file at <profiles>/downloads): skip last_download, set idle */
+    TEST_ASSERT_TRUE(profiles_repo_init(g_profiles_dir, &g_cfg.preset_cfg));
+    char blocker[PATH_MAX];
+    snprintf(blocker, sizeof(blocker), "%s/downloads", g_profiles_dir);
+    TEST_ASSERT_TRUE(test_write_text(blocker, "not a directory"));
+
+    mock_mqtt_reset();
+    command_download_assets(&g_ctx, "PRESS", 5);
+
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/state"));
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/attributes"));
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_DOWNLOAD_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+    TEST_ASSERT_EQUAL_INT(0, remove(blocker));
+
+    /* 3. Partial-download rename failure (blocking file at <profiles>/partial): skip last_download, set idle */
+    snprintf(blocker, sizeof(blocker), "%s/partial", g_profiles_dir);
+    TEST_ASSERT_TRUE(test_write_text(blocker, "not a directory"));
+
+    mock_mqtt_reset();
+    g_fail_download = true;
+    command_download_assets(&g_ctx, "PRESS", 5);
+
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/state"));
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_download/time/attributes"));
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_DOWNLOAD_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+    TEST_ASSERT_EQUAL_INT(0, remove(blocker));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -939,6 +1051,11 @@ int main(void) {
     RUN_TEST(test_command_automatic_default_substitution_across_preset_custom_and_test_config);
     RUN_TEST(test_command_reapply_default_profile_and_conflict_after_disabling);
     RUN_TEST(test_command_default_asset_failure_preserves_state_and_allows_retry);
+
+    /* Issue #56: Remaining command error handling & status recovery */
+    RUN_TEST(test_command_play_sfx_preset_guards_and_missing_preset_recovery);
+    RUN_TEST(test_command_validate_profile_guards_and_parse_failure_error);
+    RUN_TEST(test_command_download_assets_temp_dir_and_rename_failure_recovery);
 
     return UNITY_END();
 }
