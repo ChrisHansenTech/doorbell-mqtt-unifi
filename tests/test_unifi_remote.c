@@ -156,6 +156,9 @@ static bool fake_upload_cb(const char *local_path, const char *remote_dir, unsig
 }
 
 static bool g_dl_include_anim = true;
+static bool g_dl_include_sound = true;
+static bool g_dl_welcome_loop = true;
+static bool g_dl_requested_sounds_dir = false;
 static bool g_dl_corrupt_lcm_conf = false;
 static bool g_dl_corrupt_snd_conf = false;
 static size_t g_fail_download_on_idx = 999;
@@ -164,12 +167,20 @@ static bool fake_download_cb(const char *remote_path, const char *local_path, si
     if (call_index == g_fail_download_on_idx) {
         return false;
     }
+    if (strcmp(remote_path, "/etc/persistent/sounds/") == 0) {
+        g_dl_requested_sounds_dir = true;
+        return false;
+    }
     if (strstr(remote_path, "ubnt_lcm_gui.conf")) {
         if (g_dl_corrupt_lcm_conf) {
             return test_write_text(local_path, "{corrupt json");
         }
         if (g_dl_include_anim) {
-            return test_write_text(local_path, "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"dl.png\",\"count\":12,\"durationMs\":800,\"enable\":true}]}");
+            char buf[256];
+            snprintf(buf, sizeof(buf),
+                     "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"dl.png\",\"count\":12,\"durationMs\":800,\"enable\":true,\"loop\":%s}]}",
+                     g_dl_welcome_loop ? "true" : "false");
+            return test_write_text(local_path, buf);
         }
         return test_write_text(local_path, "{\"customAnimations\":[]}");
     }
@@ -177,7 +188,10 @@ static bool fake_download_cb(const char *remote_path, const char *local_path, si
         if (g_dl_corrupt_snd_conf) {
             return test_write_text(local_path, "{corrupt json");
         }
-        return test_write_text(local_path, "{\"customSounds\":[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":\"dl.ogg\",\"repeatTimes\":1,\"volume\":90,\"enable\":true}]}");
+        if (g_dl_include_sound) {
+            return test_write_text(local_path, "{\"customSounds\":[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":\"dl.ogg\",\"repeatTimes\":1,\"volume\":90,\"enable\":true}]}");
+        }
+        return test_write_text(local_path, "{\"customSounds\":[]}");
     }
     if (strstr(remote_path, ".anim")) {
         return test_write_minimal_png(local_path);
@@ -203,6 +217,9 @@ static void reset_sim_state(void) {
     g_fetch_emit_stderr = false;
     g_fail_upload_on_idx = 999;
     g_dl_include_anim = true;
+    g_dl_include_sound = true;
+    g_dl_welcome_loop = true;
+    g_dl_requested_sounds_dir = false;
     g_dl_corrupt_lcm_conf = false;
     g_dl_corrupt_snd_conf = false;
     g_fail_download_on_idx = 999;
@@ -384,16 +401,40 @@ void test_download_and_load_success_and_failures(void) {
 
     TEST_ASSERT_TRUE(unifi_profile_download_and_load(mock_ssh_fake_session(), dl_dir, &out));
     TEST_ASSERT_EQUAL_STRING("dl.png", out.welcome.file);
+    TEST_ASSERT_TRUE(out.welcome.loop);
     TEST_ASSERT_EQUAL_STRING("dl.ogg", out.ring_button.file);
     TEST_ASSERT_EQUAL_UINT(4, g_mock_ssh.download_calls);
+
+    /* Animation present + empty ring_button.file -> 2 confs + 1 anim = 3 downloads, never requests /etc/persistent/sounds/ */
+    reset_sim_state();
+    g_dl_include_anim = true;
+    g_dl_include_sound = false;
+    g_dl_welcome_loop = false;
+    TEST_ASSERT_TRUE(unifi_profile_download_and_load(mock_ssh_fake_session(), dl_dir, &out));
+    TEST_ASSERT_EQUAL_STRING("dl.png", out.welcome.file);
+    TEST_ASSERT_FALSE(out.welcome.loop);
+    TEST_ASSERT_EQUAL_STRING("", out.ring_button.file);
+    TEST_ASSERT_EQUAL_UINT(3, g_mock_ssh.download_calls);
+    TEST_ASSERT_FALSE(g_dl_requested_sounds_dir);
 
     /* No animation configured -> downloads 2 confs + 1 sound = 3 downloads */
     reset_sim_state();
     g_dl_include_anim = false;
+    g_dl_include_sound = true;
     TEST_ASSERT_TRUE(unifi_profile_download_and_load(mock_ssh_fake_session(), dl_dir, &out));
     TEST_ASSERT_EQUAL_STRING("", out.welcome.file);
     TEST_ASSERT_EQUAL_STRING("dl.ogg", out.ring_button.file);
     TEST_ASSERT_EQUAL_UINT(3, g_mock_ssh.download_calls);
+
+    /* Neither animation nor sound configured -> downloads 2 confs only */
+    reset_sim_state();
+    g_dl_include_anim = false;
+    g_dl_include_sound = false;
+    TEST_ASSERT_TRUE(unifi_profile_download_and_load(mock_ssh_fake_session(), dl_dir, &out));
+    TEST_ASSERT_EQUAL_STRING("", out.welcome.file);
+    TEST_ASSERT_EQUAL_STRING("", out.ring_button.file);
+    TEST_ASSERT_EQUAL_UINT(2, g_mock_ssh.download_calls);
+    TEST_ASSERT_FALSE(g_dl_requested_sounds_dir);
 
     /* Download failures at each stage (0=lcm.conf, 1=sounds.conf, 2=anim, 3=sound) */
     for (size_t fail_idx = 0; fail_idx < 4; fail_idx++) {

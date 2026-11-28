@@ -137,7 +137,7 @@ static bool sim_doorbell_download(const char *remote_path, const char *local_pat
     if (strstr(remote_path, "ubnt_lcm_gui.conf")) {
         return test_write_text(
             local_path,
-            "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"captured.png\",\"count\":20,\"durationMs\":1200,\"enable\":true}]}"
+            "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"captured.png\",\"count\":20,\"durationMs\":1200,\"enable\":true,\"loop\":true}]}"
         );
     }
     if (strstr(remote_path, "ubnt_sounds_leds.conf")) {
@@ -279,6 +279,7 @@ void test_integration_download_assets_creates_loadable_profile(void) {
     unifi_profile_t downloaded = {0};
     TEST_ASSERT_TRUE(unifi_profile_load_from_file(full_path, &downloaded));
     TEST_ASSERT_EQUAL_STRING("captured.png", downloaded.welcome.file);
+    TEST_ASSERT_TRUE(downloaded.welcome.loop);
     TEST_ASSERT_EQUAL_STRING("captured.ogg", downloaded.ring_button.file);
 
     cJSON_Delete(attrs);

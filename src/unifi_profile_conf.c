@@ -105,6 +105,11 @@ bool unifi_profile_read_from_lcm_gui_conf(const char *path, unifi_profile_t *out
             out->welcome.enabled = enabled;
         }
 
+        bool loop = false;
+        if (json_get_bool(item, "loop", &loop)) {
+            out->welcome.loop = loop;
+        }
+
         result = true;
         break;
     }

@@ -104,11 +104,29 @@ void test_profile_conf_read_lcm_gui(void) {
     TEST_ASSERT_EQUAL_INT(24, out.welcome.count);
     TEST_ASSERT_EQUAL_INT(1500, out.welcome.duration_ms);
     TEST_ASSERT_TRUE(out.welcome.enabled);
+    TEST_ASSERT_TRUE(out.welcome.loop);
 
-    /* Missing count defaults to 1 */
+    /* Explicit loop: false yields false */
+    TEST_ASSERT_TRUE(test_write_text(
+        path,
+        "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"b.png\",\"count\":5,\"durationMs\":400,\"enable\":true,\"loop\":false}]}"
+    ));
+    TEST_ASSERT_TRUE(unifi_profile_read_from_lcm_gui_conf(path, &out));
+    TEST_ASSERT_FALSE(out.welcome.loop);
+
+    /* Missing count defaults to 1, omitted loop defaults to false */
     TEST_ASSERT_TRUE(test_write_text(path, "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"a.png\"}]}"));
     TEST_ASSERT_TRUE(unifi_profile_read_from_lcm_gui_conf(path, &out));
     TEST_ASSERT_EQUAL_INT(1, out.welcome.count);
+    TEST_ASSERT_FALSE(out.welcome.loop);
+
+    /* Non-boolean loop defaults to false */
+    TEST_ASSERT_TRUE(test_write_text(
+        path,
+        "{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"c.png\",\"loop\":\"yes\"}]}"
+    ));
+    TEST_ASSERT_TRUE(unifi_profile_read_from_lcm_gui_conf(path, &out));
+    TEST_ASSERT_FALSE(out.welcome.loop);
 
     /* Missing customAnimations resets welcome and returns true */
     TEST_ASSERT_TRUE(test_write_text(path, "{\"other\":1}"));
@@ -225,6 +243,48 @@ void test_profile_conf_patch_lcm_and_sounds(void) {
     TEST_ASSERT_FALSE(unifi_profile_patch_sounds_leds_conf("/no/such/file", out_snd, &desired));
     TEST_ASSERT_NULL(unifi_profile_build_custom_animations_array(NULL));
     TEST_ASSERT_NULL(unifi_profile_build_custom_sounds_array(NULL));
+}
+
+void test_profile_conf_lcm_gui_patch_read_roundtrip(void) {
+    char in_lcm[PATH_MAX];
+    char out_lcm[PATH_MAX];
+    snprintf(in_lcm, sizeof(in_lcm), "%s/roundtrip_in.conf", g_tmp_dir);
+    snprintf(out_lcm, sizeof(out_lcm), "%s/roundtrip_out.conf", g_tmp_dir);
+    TEST_ASSERT_TRUE(test_write_text(in_lcm, "{\"keepMe\":7,\"customAnimations\":[]}"));
+
+    /* Round-trip with loop = true */
+    unifi_profile_t desired = {0};
+    desired.welcome.enabled = true;
+    snprintf(desired.welcome.file, sizeof(desired.welcome.file), "loop_anim.png");
+    desired.welcome.count = 18;
+    desired.welcome.duration_ms = 900;
+    desired.welcome.loop = true;
+
+    TEST_ASSERT_TRUE(unifi_profile_patch_lcm_gui_conf(in_lcm, out_lcm, &desired));
+
+    unifi_profile_t loaded = {0};
+    TEST_ASSERT_TRUE(unifi_profile_read_from_lcm_gui_conf(out_lcm, &loaded));
+    TEST_ASSERT_EQUAL_STRING("WELCOME", loaded.welcome.gui_id);
+    TEST_ASSERT_EQUAL_STRING("loop_anim.png", loaded.welcome.file);
+    TEST_ASSERT_EQUAL_INT(18, loaded.welcome.count);
+    TEST_ASSERT_EQUAL_INT(900, loaded.welcome.duration_ms);
+    TEST_ASSERT_TRUE(loaded.welcome.enabled);
+    TEST_ASSERT_TRUE(loaded.welcome.loop);
+
+    /* Round-trip with loop = false */
+    desired.welcome.loop = false;
+    snprintf(desired.welcome.file, sizeof(desired.welcome.file), "once_anim.png");
+    desired.welcome.count = 6;
+    desired.welcome.duration_ms = 300;
+    TEST_ASSERT_TRUE(unifi_profile_patch_lcm_gui_conf(in_lcm, out_lcm, &desired));
+
+    TEST_ASSERT_TRUE(unifi_profile_read_from_lcm_gui_conf(out_lcm, &loaded));
+    TEST_ASSERT_EQUAL_STRING("WELCOME", loaded.welcome.gui_id);
+    TEST_ASSERT_EQUAL_STRING("once_anim.png", loaded.welcome.file);
+    TEST_ASSERT_EQUAL_INT(6, loaded.welcome.count);
+    TEST_ASSERT_EQUAL_INT(300, loaded.welcome.duration_ms);
+    TEST_ASSERT_TRUE(loaded.welcome.enabled);
+    TEST_ASSERT_FALSE(loaded.welcome.loop);
 }
 
 /* ===== unifi_ipc ===== */
@@ -567,6 +627,7 @@ int main(void) {
     RUN_TEST(test_profile_conf_read_lcm_gui);
     RUN_TEST(test_profile_conf_read_sounds_leds);
     RUN_TEST(test_profile_conf_patch_lcm_and_sounds);
+    RUN_TEST(test_profile_conf_lcm_gui_patch_read_roundtrip);
     RUN_TEST(test_ipc_build_messages_and_parse_responses);
     RUN_TEST(test_sfx_resolve_preset);
 

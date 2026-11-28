@@ -779,16 +779,18 @@ bool unifi_profile_download_and_load(ssh_session_t *session, const char *tmp_dir
         }
     }
 
-    if (!utils_build_path(remote_sound_path, sizeof(remote_sound_path), "/etc/persistent/sounds", out->ring_button.file)) {
-        return false;
-    }
+    if (out->ring_button.file[0] != '\0') {
+        if (!utils_build_path(remote_sound_path, sizeof(remote_sound_path), "/etc/persistent/sounds", out->ring_button.file)) {
+            return false;
+        }
 
-    if (!utils_build_path(local_sound_path, sizeof(local_sound_path), tmp_dir, out->ring_button.file)) {
-        return false;
-    }
+        if (!utils_build_path(local_sound_path, sizeof(local_sound_path), tmp_dir, out->ring_button.file)) {
+            return false;
+        }
 
-    if (!ssh_scp_download_file(session, remote_sound_path, local_sound_path)) {
-        return false;
+        if (!ssh_scp_download_file(session, remote_sound_path, local_sound_path)) {
+            return false;
+        }
     }
 
     return true;
