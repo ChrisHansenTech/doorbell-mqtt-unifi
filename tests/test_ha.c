@@ -137,6 +137,58 @@ void test_ha_discovery_default_instance_publishes_all_entities(void) {
     TEST_ASSERT_EQUAL_INT(1, cJSON_GetArraySize(opts));
     TEST_ASSERT_EQUAL_STRING("Chime", cJSON_GetArrayItem(opts, 0)->valuestring);
     cJSON_Delete(root);
+
+    /* All 4 button entities must omit state_topic while keeping command_topic & availability_topic */
+    const struct {
+        const char *topic_suffix;
+        const char *expected_cmd_topic;
+    } button_entities[] = {
+        { "_test_config/config", "chrishansentech/doorbell-mqtt/default/cmd/test_config" },
+        { "_download_assets/config", "chrishansentech/doorbell-mqtt/default/cmd/download_assets" },
+        { "_profile_validate/config", "chrishansentech/doorbell-mqtt/default/cmd/validate_profile" },
+        { "_reapply_last_profile/config", "chrishansentech/doorbell-mqtt/default/cmd/reapply_last_profile" },
+    };
+    for (size_t i = 0; i < sizeof(button_entities) / sizeof(button_entities[0]); i++) {
+        const mock_mqtt_publish_t *btn_pub = mock_mqtt_find_last_publish(button_entities[i].topic_suffix);
+        TEST_ASSERT_NOT_NULL(btn_pub);
+        TEST_ASSERT_EQUAL_INT(1, btn_pub->qos);
+        TEST_ASSERT_EQUAL_INT(1, btn_pub->retained);
+
+        root = cJSON_Parse(btn_pub->payload);
+        TEST_ASSERT_NOT_NULL(root);
+        TEST_ASSERT_NULL(cJSON_GetObjectItem(root, "state_topic"));
+        TEST_ASSERT_EQUAL_STRING(button_entities[i].expected_cmd_topic,
+                                 cJSON_GetObjectItem(root, "command_topic")->valuestring);
+        TEST_ASSERT_EQUAL_STRING("chrishansentech/doorbell-mqtt/default/availability",
+                                 cJSON_GetObjectItem(root, "availability_topic")->valuestring);
+        cJSON_Delete(root);
+    }
+
+    /* All 8 non-button entities (sensor, select, text) must retain exact state_topic */
+    const struct {
+        const char *topic_suffix;
+        const char *expected_state_topic;
+    } stateful_entities[] = {
+        { "_status/config", "chrishansentech/doorbell-mqtt/default/status" },
+        { "_last_error/config", "chrishansentech/doorbell-mqtt/default/last_error" },
+        { "_last_applied_profile/config", "chrishansentech/doorbell-mqtt/default/last_applied_profile" },
+        { "_profile_validation/config", "chrishansentech/doorbell-mqtt/default/profile_validation" },
+        { "_preset/config", "chrishansentech/doorbell-mqtt/default/preset/selected" },
+        { "_custom_directory/config", "chrishansentech/doorbell-mqtt/default/custom/directory" },
+        { "_last_download/config", "chrishansentech/doorbell-mqtt/default/last_download/time/state" },
+        { "_sfxpreset/config", "chrishansentech/doorbell-mqtt/default/sfxpreset/selected" },
+    };
+    for (size_t i = 0; i < sizeof(stateful_entities) / sizeof(stateful_entities[0]); i++) {
+        const mock_mqtt_publish_t *ent_pub = mock_mqtt_find_last_publish(stateful_entities[i].topic_suffix);
+        TEST_ASSERT_NOT_NULL(ent_pub);
+        root = cJSON_Parse(ent_pub->payload);
+        TEST_ASSERT_NOT_NULL(root);
+        cJSON *st_item = cJSON_GetObjectItem(root, "state_topic");
+        TEST_ASSERT_NOT_NULL(st_item);
+        TEST_ASSERT_TRUE(cJSON_IsString(st_item));
+        TEST_ASSERT_EQUAL_STRING(stateful_entities[i].expected_state_topic, st_item->valuestring);
+        cJSON_Delete(root);
+    }
 }
 
 void test_ha_discovery_custom_instance_namespacing(void) {
@@ -156,7 +208,17 @@ void test_ha_discovery_custom_instance_namespacing(void) {
     TEST_ASSERT_EQUAL_STRING("Status (Front Door)", cJSON_GetObjectItem(root, "name")->valuestring);
     TEST_ASSERT_EQUAL_STRING("doorbell_mqtt_unifi_front_door_status", cJSON_GetObjectItem(root, "unique_id")->valuestring);
     TEST_ASSERT_EQUAL_STRING("sensor.doorbell_mqtt_unifi_status_front_door", cJSON_GetObjectItem(root, "default_entity_id")->valuestring);
+    TEST_ASSERT_EQUAL_STRING("myhome/doorbell-mqtt/front_door/status", cJSON_GetObjectItem(root, "state_topic")->valuestring);
     TEST_ASSERT_EQUAL_STRING("UniFi Doorbell MQTT Service (Front Door)", cJSON_GetObjectItem(cJSON_GetObjectItem(root, "device"), "name")->valuestring);
+    cJSON_Delete(root);
+
+    const mock_mqtt_publish_t *btn_pub = mock_mqtt_find_last_publish("_test_config/config");
+    TEST_ASSERT_NOT_NULL(btn_pub);
+    root = cJSON_Parse(btn_pub->payload);
+    TEST_ASSERT_NOT_NULL(root);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(root, "state_topic"));
+    TEST_ASSERT_EQUAL_STRING("myhome/doorbell-mqtt/front_door/cmd/test_config",
+                             cJSON_GetObjectItem(root, "command_topic")->valuestring);
     cJSON_Delete(root);
 }
 
@@ -391,14 +453,36 @@ static void replace_presets_with_generated(config_t *cfg, size_t count, const ch
     }
 }
 
+static void replace_sfx_presets_with_generated(config_t *cfg, size_t count, const char *prefix) {
+    for (size_t i = 0; i < cfg->sfx_preset_cfg.count; i++) {
+        free(cfg->sfx_preset_cfg.items[i].name);
+        free(cfg->sfx_preset_cfg.items[i].key_name);
+        free(cfg->sfx_preset_cfg.items[i].file);
+    }
+    free(cfg->sfx_preset_cfg.items);
+    cfg->sfx_preset_cfg.items = calloc(count, sizeof(*cfg->sfx_preset_cfg.items));
+    TEST_ASSERT_NOT_NULL(cfg->sfx_preset_cfg.items);
+    cfg->sfx_preset_cfg.count = count;
+
+    for (size_t i = 0; i < count; i++) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%s_%03zu", prefix, i);
+        cfg->sfx_preset_cfg.items[i].name = strdup(buf);
+        cfg->sfx_preset_cfg.items[i].key_name = strdup(buf);
+        cfg->sfx_preset_cfg.items[i].file = strdup("chime.ogg");
+        cfg->sfx_preset_cfg.items[i].volume = 80;
+    }
+}
+
 void test_ha_discovery_large_payload_over_1024_and_overflow_detection(void) {
-    /* 1. Payload exceeding the original 1024-byte buffer succeeds within 4096 bytes */
+    /* 1. Payload exceeding the original 1024-byte buffer succeeds with complete JSON */
     g_cfg.default_assets_cfg.enabled = true;
     g_cfg.default_assets_cfg.welcome.enabled = true;
     replace_presets_with_generated(&g_cfg, 45, "Seasonal_Holiday_Theme");
 
     mock_mqtt_reset();
     TEST_ASSERT_TRUE(ha_publish_discovery(&g_cfg));
+    TEST_ASSERT_EQUAL_UINT(HA_ENTITIES_COUNT, g_mock_mqtt.publish_count);
     const mock_mqtt_publish_t *preset_pub = mock_mqtt_find_last_publish("_preset/config");
     TEST_ASSERT_NOT_NULL(preset_pub);
     TEST_ASSERT_TRUE(strlen(preset_pub->payload) > 1024);
@@ -413,12 +497,46 @@ void test_ha_discovery_large_payload_over_1024_and_overflow_detection(void) {
     TEST_ASSERT_EQUAL_STRING("Seasonal_Holiday_Theme_044", cJSON_GetArrayItem(opts, 45)->valuestring);
     cJSON_Delete(root);
 
-    /* 2. Payload exceeding the 4096-byte buffer is detected, returns false, and is NOT published truncated */
+    /* 2. Payload exceeding 4096 bytes succeeds using dynamic cJSON allocation without truncation */
     replace_presets_with_generated(&g_cfg, 200, "Very_Long_Seasonal_Preset_Display_Name");
 
     mock_mqtt_reset();
-    TEST_ASSERT_FALSE(ha_publish_discovery(&g_cfg));
-    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("_preset/config"));
+    TEST_ASSERT_TRUE(ha_publish_discovery(&g_cfg));
+    TEST_ASSERT_EQUAL_UINT(HA_ENTITIES_COUNT, g_mock_mqtt.publish_count);
+    preset_pub = mock_mqtt_find_last_publish("_preset/config");
+    TEST_ASSERT_NOT_NULL(preset_pub);
+    TEST_ASSERT_TRUE(strlen(preset_pub->payload) > 4096);
+
+    root = cJSON_Parse(preset_pub->payload);
+    TEST_ASSERT_NOT_NULL(root);
+    opts = cJSON_GetObjectItem(root, "options");
+    TEST_ASSERT_TRUE(cJSON_IsArray(opts));
+    TEST_ASSERT_EQUAL_INT(201, cJSON_GetArraySize(opts));
+    TEST_ASSERT_EQUAL_STRING("Default", cJSON_GetArrayItem(opts, 0)->valuestring);
+    TEST_ASSERT_EQUAL_STRING("Very_Long_Seasonal_Preset_Display_Name_000", cJSON_GetArrayItem(opts, 1)->valuestring);
+    TEST_ASSERT_EQUAL_STRING("Very_Long_Seasonal_Preset_Display_Name_199", cJSON_GetArrayItem(opts, 200)->valuestring);
+    cJSON_Delete(root);
+}
+
+void test_ha_discovery_large_sfx_payload_over_4096(void) {
+    replace_sfx_presets_with_generated(&g_cfg, 200, "Very_Long_Doorbell_SFX_Preset_Display_Name");
+
+    mock_mqtt_reset();
+    TEST_ASSERT_TRUE(ha_publish_discovery(&g_cfg));
+    TEST_ASSERT_EQUAL_UINT(HA_ENTITIES_COUNT, g_mock_mqtt.publish_count);
+
+    const mock_mqtt_publish_t *sfx_pub = mock_mqtt_find_last_publish("_sfxpreset/config");
+    TEST_ASSERT_NOT_NULL(sfx_pub);
+    TEST_ASSERT_TRUE(strlen(sfx_pub->payload) > 4096);
+
+    cJSON *root = cJSON_Parse(sfx_pub->payload);
+    TEST_ASSERT_NOT_NULL(root);
+    cJSON *opts = cJSON_GetObjectItem(root, "options");
+    TEST_ASSERT_TRUE(cJSON_IsArray(opts));
+    TEST_ASSERT_EQUAL_INT(200, cJSON_GetArraySize(opts));
+    TEST_ASSERT_EQUAL_STRING("Very_Long_Doorbell_SFX_Preset_Display_Name_000", cJSON_GetArrayItem(opts, 0)->valuestring);
+    TEST_ASSERT_EQUAL_STRING("Very_Long_Doorbell_SFX_Preset_Display_Name_199", cJSON_GetArrayItem(opts, 199)->valuestring);
+    cJSON_Delete(root);
 }
 
 int main(void) {
@@ -432,6 +550,7 @@ int main(void) {
     RUN_TEST(test_ha_mqtt_bind_connect_restore_and_disconnect);
     RUN_TEST(test_ha_discovery_virtual_default_preset_option_placement_and_visibility);
     RUN_TEST(test_ha_discovery_large_payload_over_1024_and_overflow_detection);
+    RUN_TEST(test_ha_discovery_large_sfx_payload_over_4096);
 
     return UNITY_END();
 }
