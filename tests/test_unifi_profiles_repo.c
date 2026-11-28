@@ -8,6 +8,7 @@
 #include "unifi_profiles_repo.h"
 #include "utils.h"
 
+#include <dirent.h>
 #include <linux/limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -165,6 +166,84 @@ void test_unifi_profiles_repo_temp_dir_rename_partial_and_errors(void) {
     TEST_ASSERT_TRUE(utils_directory_exists(final_path));
 }
 
+static size_t count_dir_entries(const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    if (!d) {
+        return 0;
+    }
+    size_t count = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        count++;
+    }
+    closedir(d);
+    return count;
+}
+
+void test_unifi_profiles_repo_create_temp_dir_truncation_and_cleanup(void) {
+    TEST_ASSERT_TRUE(profiles_repo_init(g_tmp_dir, &g_cfg.preset_cfg));
+
+    char buf[64];
+    TEST_ASSERT_FALSE(profiles_repo_create_temp_profile_dir(buf, 0));
+
+    char tiny[8];
+    memset(tiny, 'Z', sizeof(tiny));
+    TEST_ASSERT_FALSE(profiles_repo_create_temp_profile_dir(tiny, sizeof(tiny)));
+    TEST_ASSERT_EQUAL_CHAR('\0', tiny[0]);
+
+    /* Truncation failure must delete the just-created mkdtemp() directory */
+    char tmp_parent[PATH_MAX];
+    snprintf(tmp_parent, sizeof(tmp_parent), "%s/tmp", g_tmp_dir);
+    TEST_ASSERT_EQUAL_UINT(0, count_dir_entries(tmp_parent));
+}
+
+void test_unifi_profiles_repo_rename_temp_dir_validation_and_truncation(void) {
+    TEST_ASSERT_TRUE(profiles_repo_init(g_tmp_dir, &g_cfg.preset_cfg));
+
+    char temp_dir[PATH_MAX];
+    TEST_ASSERT_TRUE(profiles_repo_create_temp_profile_dir(temp_dir, sizeof(temp_dir)));
+    TEST_ASSERT_TRUE(utils_directory_exists(temp_dir));
+
+    time_t ts = 1700000002; /* 20231114_221322 */
+    char final_dir[64];
+    char final_path[PATH_MAX];
+
+    /* NULL and zero-length parameter validation must fail without losing temp_dir */
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, NULL, false, final_dir, sizeof(final_dir), final_path, sizeof(final_path)));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, NULL, sizeof(final_dir), final_path, sizeof(final_path)));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, final_dir, 0, final_path, sizeof(final_path)));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, final_dir, sizeof(final_dir), NULL, sizeof(final_path)));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, final_dir, sizeof(final_dir), final_path, 0));
+    TEST_ASSERT_TRUE(utils_directory_exists(temp_dir));
+
+    /* Undersized out_dir buffer (e.g. 4 bytes) fails before rename and preserves temp_dir */
+    char small_dir[4];
+    memset(small_dir, 'Z', sizeof(small_dir));
+    memset(final_path, 'Z', sizeof(final_path));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, small_dir, sizeof(small_dir), final_path, sizeof(final_path)));
+    TEST_ASSERT_EQUAL_CHAR('\0', small_dir[0]);
+    TEST_ASSERT_EQUAL_CHAR('\0', final_path[0]);
+    TEST_ASSERT_TRUE(utils_directory_exists(temp_dir));
+
+    /* Undersized out_path buffer (e.g. 8 bytes) fails before rename and preserves temp_dir */
+    char small_path[8];
+    memset(final_dir, 'Z', sizeof(final_dir));
+    memset(small_path, 'Z', sizeof(small_path));
+    TEST_ASSERT_FALSE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, final_dir, sizeof(final_dir), small_path, sizeof(small_path)));
+    TEST_ASSERT_EQUAL_CHAR('\0', final_dir[0]);
+    TEST_ASSERT_EQUAL_CHAR('\0', small_path[0]);
+    TEST_ASSERT_TRUE(utils_directory_exists(temp_dir));
+
+    /* Subsequent rename with sufficient buffers succeeds */
+    TEST_ASSERT_TRUE(profiles_repo_rename_temp_profile_dir(temp_dir, &ts, false, final_dir, sizeof(final_dir), final_path, sizeof(final_path)));
+    TEST_ASSERT_EQUAL_STRING("20231114_221322", final_dir);
+    TEST_ASSERT_TRUE(utils_directory_exists(final_path));
+    TEST_ASSERT_FALSE(utils_directory_exists(temp_dir));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -181,6 +260,10 @@ int main(void) {
     RUN_TEST(test_unifi_profiles_repo_resolve_custom_errors);
     RUN_TEST(test_unifi_profiles_repo_temp_dir_create_and_rename_complete);
     RUN_TEST(test_unifi_profiles_repo_temp_dir_rename_partial_and_errors);
+
+    /* Issue #56: snprintf truncation & parameter validation regression tests */
+    RUN_TEST(test_unifi_profiles_repo_create_temp_dir_truncation_and_cleanup);
+    RUN_TEST(test_unifi_profiles_repo_rename_temp_dir_validation_and_truncation);
 
     return UNITY_END();
 }
