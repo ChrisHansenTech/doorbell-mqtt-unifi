@@ -10,11 +10,8 @@
 
 #include <stdbool.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-#define HA_DISCOVERY_PAYLOAD_SIZE 4096
 
 static void build_entity_name(char *out, size_t out_len, const char *name, const char *instance) {
     if (strcasecmp(instance, "default") == 0) {
@@ -69,16 +66,16 @@ static bool create_device(cJSON *out, const char *prefix, const char *instance, 
     return true;
 }
 
-static bool build_entity_payload(char *payload, size_t payload_size, const entity_t *d, const config_t *cfg) {
-    if (!payload || payload_size == 0 || !d || !cfg) {
-        return false;
+static char *build_entity_payload(const entity_t *d, const config_t *cfg) {
+    if (!d || !cfg) {
+        return NULL;
     }
 
     cJSON *root = cJSON_CreateObject();
 
     if (!root) {
         LOG_ERROR("Failed to create entity [%s] payload", d->component);
-        return false;
+        return NULL;
     }
 
     char buffer[256];
@@ -98,11 +95,15 @@ static bool build_entity_payload(char *payload, size_t payload_size, const entit
     build_default_entity_id(buffer, sizeof(buffer), d->component, d->object_id, cfg->mqtt_cfg.instance);
     cJSON_AddStringToObject(root,"default_entity_id", buffer);
 
-    ha_build_topic(buffer, sizeof(buffer), d->state_topic);
-    cJSON_AddStringToObject(root, "state_topic", buffer);
+    if (d->state_topic) {
+        ha_build_topic(buffer, sizeof(buffer), d->state_topic);
+        cJSON_AddStringToObject(root, "state_topic", buffer);
+    }
 
-    ha_build_topic(buffer, sizeof(buffer), d->availability_topic);
-    cJSON_AddStringToObject(root, "availability_topic", buffer);
+    if (d->availability_topic) {
+        ha_build_topic(buffer, sizeof(buffer), d->availability_topic);
+        cJSON_AddStringToObject(root, "availability_topic", buffer);
+    }
 
     if (d->command_topic) {
         ha_build_topic(buffer, sizeof(buffer), d->command_topic);
@@ -112,13 +113,15 @@ static bool build_entity_payload(char *payload, size_t payload_size, const entit
     if (d->add_options) {
         options_result_t result = d->add_options(root, cfg, d);
 
-        if(result != OPTIONS_OK) {
+        if (result != OPTIONS_OK) {
             cJSON_Delete(root);
-            return false;
+            return NULL;
         }
     }
 
-    cJSON_AddStringToObject(root, "icon", d->icon);
+    if (d->icon) {
+        cJSON_AddStringToObject(root, "icon", d->icon);
+    }
 
     if (d->device_class) {
         cJSON_AddStringToObject(root, "device_class", d->device_class);
@@ -135,7 +138,7 @@ static bool build_entity_payload(char *payload, size_t payload_size, const entit
 
     if (!create_device(root, cfg->mqtt_cfg.prefix, cfg->mqtt_cfg.instance, cfg->mqtt_cfg.instance_human)) {
         cJSON_Delete(root);
-        return false;
+        return NULL;
     }
 
     if (d->json_attributes_template) {
@@ -146,37 +149,22 @@ static bool build_entity_payload(char *payload, size_t payload_size, const entit
 
     if (!origin) {
         cJSON_Delete(root);
-        return false;
+        return NULL;
     }
 
     cJSON_AddStringToObject(origin, "name", "UniFi Doorbell MQTT Service");
     cJSON_AddStringToObject(origin, "sw_version", APP_VERSION);
     cJSON_AddStringToObject(origin, "url", "https://github.com/ChrisHansenTech/doorbell-mqtt-unifi");
 
-    char *tmp = cJSON_PrintBuffered(root, (int)payload_size, 0);
-
-    if (!tmp) {
-        LOG_ERROR("Failed to serialize Home Assistant discovery payload for entity '%s'", d->object_id);
-        cJSON_Delete(root);
-        return false;
-    }
-
-    size_t tmp_len = strlen(tmp);
-    if (tmp_len >= payload_size) {
-        LOG_ERROR("Home Assistant discovery payload for entity '%s' (%zu bytes) exceeds buffer size (%zu bytes); payload truncated",
-                  d->object_id, tmp_len, payload_size - 1);
-        payload[0] = '\0';
-        cJSON_Delete(root);
-        free(tmp);
-        return false;
-    }
-
-    memcpy(payload, tmp, tmp_len + 1);
-
+    char *payload = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
-    free(tmp);
 
-    return true;
+    if (!payload) {
+        LOG_ERROR("Failed to serialize Home Assistant discovery payload for entity '%s'", d->object_id);
+        return NULL;
+    }
+
+    return payload;
 }
 
 bool ha_publish_discovery(const config_t *cfg) {
@@ -188,7 +176,6 @@ bool ha_publish_discovery(const config_t *cfg) {
         const entity_t *d = &HA_ENTITIES[i];
 
         char topic[256];
-        char payload[HA_DISCOVERY_PAYLOAD_SIZE];
 
         int topic_len = snprintf(topic, sizeof(topic), "homeassistant/%s/%s_doorbell_mqtt_%s_%s/config",
                                  d->component, cfg->mqtt_cfg.prefix, cfg->mqtt_cfg.instance, d->object_id);
@@ -198,11 +185,13 @@ bool ha_publish_discovery(const config_t *cfg) {
             return false;
         }
 
-        if (!build_entity_payload(payload, sizeof(payload), d, cfg)) {
+        char *payload = build_entity_payload(d, cfg);
+        if (!payload) {
             return false;
         }
 
         mqtt_publish(topic, payload, 1, 1);
+        cJSON_free(payload);
     }
 
     return true;

@@ -2,13 +2,23 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 mock_mqtt_state_t g_mock_mqtt;
 static pthread_mutex_t g_mock_mqtt_mtx = PTHREAD_MUTEX_INITIALIZER;
+static bool g_mock_mqtt_atexit_registered = false;
+
+static void mock_mqtt_free_publishes_locked(void) {
+    for (size_t i = 0; i < g_mock_mqtt.publish_count; i++) {
+        free(g_mock_mqtt.publishes[i].payload);
+        g_mock_mqtt.publishes[i].payload = NULL;
+    }
+}
 
 void mock_mqtt_reset(void) {
     pthread_mutex_lock(&g_mock_mqtt_mtx);
+    mock_mqtt_free_publishes_locked();
     memset(&g_mock_mqtt, 0, sizeof(g_mock_mqtt));
     g_mock_mqtt.lwt_return_value = true;
     pthread_mutex_unlock(&g_mock_mqtt_mtx);
@@ -62,10 +72,14 @@ bool mock_mqtt_has_subscribe(const char *topic) {
 
 void __wrap_mqtt_publish(const char *topic, const char *payload, int qos, int retained) {
     pthread_mutex_lock(&g_mock_mqtt_mtx);
+    if (!g_mock_mqtt_atexit_registered) {
+        atexit(mock_mqtt_reset);
+        g_mock_mqtt_atexit_registered = true;
+    }
     if (g_mock_mqtt.publish_count < MOCK_MQTT_MAX_PUBLISHES) {
         mock_mqtt_publish_t *entry = &g_mock_mqtt.publishes[g_mock_mqtt.publish_count++];
         snprintf(entry->topic, sizeof(entry->topic), "%s", topic ? topic : "");
-        snprintf(entry->payload, sizeof(entry->payload), "%s", payload ? payload : "");
+        entry->payload = strdup(payload ? payload : "");
         entry->qos = qos;
         entry->retained = retained;
     }

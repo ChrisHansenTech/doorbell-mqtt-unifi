@@ -11,7 +11,7 @@
 
 typedef struct {
     char topic[MOCK_MQTT_TOPIC_LEN];
-    char payload[MOCK_MQTT_PAYLOAD_LEN];
+    char *payload;
     int qos;
     int retained;
 } mock_mqtt_publish_t;
