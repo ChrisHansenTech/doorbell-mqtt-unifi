@@ -1,12 +1,37 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "third_party/unity/unity.h"
+#include "support/test_helpers.h"
+#include "logger.h"
 #include "mqtt_router.h"
 #include "mqtt_router_types.h"
+#include "utils.h"
 
+#include <fcntl.h>
+#include <linux/limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+static char g_tmp_dir[128];
+
+static int redirect_stderr_start(const char *capture_path) {
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    int fd = open(capture_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    TEST_ASSERT_TRUE(fd >= 0);
+    TEST_ASSERT_TRUE(dup2(fd, STDERR_FILENO) >= 0);
+    close(fd);
+    return saved;
+}
+
+static void redirect_stderr_end(int saved_fd) {
+    fflush(stderr);
+    TEST_ASSERT_TRUE(dup2(saved_fd, STDERR_FILENO) >= 0);
+    close(saved_fd);
+}
 
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
@@ -48,10 +73,13 @@ static void wait_for_handled_count(int expected) {
 
 void setUp(void) {
     reset_handler_state();
+    log_set_level(LOG_LEVEL_INFO);
+    TEST_ASSERT_TRUE(test_make_temp_dir(g_tmp_dir, sizeof(g_tmp_dir)));
 }
 
 void tearDown(void) {
     mqtt_router_stop();
+    test_remove_dir_recursive(g_tmp_dir);
 }
 
 void test_router_stop_when_not_started_is_safe(void) {
@@ -79,11 +107,20 @@ void test_router_start_dispatch_duplicate_and_unknown_topics(void) {
     wait_for_handled_count(2);
     TEST_ASSERT_EQUAL_INT(2, g_handled_count);
 
-    /* Unknown topic should be ignored without crashing, followed by known topic as barrier */
-    TEST_ASSERT_EQUAL_INT(0, mqtt_router_enqueue("test/cmd/unknown", 0, "payload", 7));
+    /* Unknown topic should be logged with exact topic string and ignored without crashing */
+    char cap[PATH_MAX];
+    snprintf(cap, sizeof(cap), "%s/unknown_topic.log", g_tmp_dir);
+    int saved = redirect_stderr_start(cap);
+    TEST_ASSERT_EQUAL_INT(0, mqtt_router_enqueue("test/cmd/unknown_xyz", 0, "payload", 7));
     TEST_ASSERT_EQUAL_INT(0, mqtt_router_enqueue("test/cmd/alpha", 0, "done", 4));
     wait_for_handled_count(3);
+    redirect_stderr_end(saved);
     TEST_ASSERT_EQUAL_STRING("done", g_last_payload);
+
+    char *out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "Unknown topic: 'test/cmd/unknown_xyz'"));
+    free(out);
 
     mqtt_router_stop();
 }
