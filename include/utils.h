@@ -166,3 +166,54 @@ bool utils_copy_file_contents(const char *src, const char *dst);
  * @return false on failure
  */
 bool utils_move_file_cross_fs(const char *old_path, const char *new_path);
+
+typedef enum {
+    UTILS_CONTAINED_OK = 0,
+    UTILS_CONTAINED_NOT_FOUND,
+    UTILS_CONTAINED_INVALID
+} utils_contained_status_t;
+
+/**
+ * @brief Check whether candidate_path canonically resolves within root_dir,
+ *        enforcing path component boundaries (prevents sibling-prefix bypasses).
+ *
+ * @param root_dir Base directory that must contain candidate_path
+ * @param candidate_path Candidate path to verify
+ * @param require_strict_child If true, candidate_path must resolve strictly inside root_dir
+ * @return true if canonically contained, false otherwise
+ */
+bool utils_path_is_within_dir(const char *root_dir, const char *candidate_path, bool require_strict_child);
+
+/**
+ * @brief Validate that a single-segment subdirectory under base_dir exists,
+ *        is a real directory (not a symlink, using O_NOFOLLOW), and canonically
+ *        resolves strictly inside base_dir.
+ *
+ * @param base_dir Base directory path
+ * @param subdir_name Single-segment subdirectory name
+ * @return UTILS_CONTAINED_OK, UTILS_CONTAINED_NOT_FOUND, or UTILS_CONTAINED_INVALID
+ */
+utils_contained_status_t utils_validate_contained_dir(const char *base_dir, const char *subdir_name);
+
+/**
+ * @brief Open a single-segment regular file under base_dir without following
+ *        symlinks (O_NOFOLLOW), verifying regular file type and canonical containment.
+ *
+ * @param base_dir Base directory path
+ * @param filename Single-segment filename
+ * @param out_fd Receives open read-only file descriptor on UTILS_CONTAINED_OK
+ * @return UTILS_CONTAINED_OK, UTILS_CONTAINED_NOT_FOUND, or UTILS_CONTAINED_INVALID
+ */
+utils_contained_status_t utils_open_contained_file(const char *base_dir, const char *filename, int *out_fd);
+
+/**
+ * @brief Read a single-segment regular file under base_dir without following
+ *        symlinks (O_NOFOLLOW) and verifying canonical containment.
+ *
+ * @param base_dir Base directory path
+ * @param filename Single-segment filename
+ * @param out Receives newly allocated NUL-terminated buffer (caller frees)
+ * @param out_len Optional output length in bytes
+ * @return true on success, false on failure
+ */
+bool utils_read_contained_file(const char *base_dir, const char *filename, char **out, size_t *out_len);

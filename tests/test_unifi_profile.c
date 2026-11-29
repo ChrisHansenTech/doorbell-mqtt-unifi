@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static char g_tmp_dir[128];
 
@@ -619,6 +620,150 @@ void test_profile_effective_asset_validation_errors_and_no_fallback_on_invalid_p
     TEST_ASSERT_NOT_NULL(strstr(err.message, "def-ring.ogg"));
 }
 
+void test_profile_json_and_resolver_reject_symlink_escapes(void) {
+    char pdir[512];
+    char outside[512];
+    snprintf(pdir, sizeof(pdir), "%s/prof", g_tmp_dir);
+    snprintf(outside, sizeof(outside), "%s/outside", g_tmp_dir);
+    TEST_ASSERT_TRUE(utils_create_directory(pdir));
+    TEST_ASSERT_TRUE(utils_create_directory(outside));
+
+    char out_json[PATH_MAX];
+    char out_png[PATH_MAX];
+    char out_ogg[PATH_MAX];
+    snprintf(out_json, sizeof(out_json), "%s/profile.json", outside);
+    snprintf(out_png, sizeof(out_png), "%s/ext.png", outside);
+    snprintf(out_ogg, sizeof(out_ogg), "%s/ext.ogg", outside);
+    TEST_ASSERT_TRUE(test_write_text(out_json, "{\"schemaVersion\":1}"));
+    TEST_ASSERT_TRUE(test_write_minimal_png(out_png));
+    TEST_ASSERT_TRUE(test_write_minimal_ogg(out_ogg));
+
+    /* Symlinked profile.json must be rejected */
+    char link_json[PATH_MAX];
+    snprintf(link_json, sizeof(link_json), "%s/profile.json", pdir);
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_json, link_json));
+
+    unifi_profile_t loaded = {0};
+    TEST_ASSERT_FALSE(unifi_profile_load_from_file(pdir, &loaded));
+
+    /* Symlinked animation and sound assets must be rejected by resolver validation */
+    char link_png[PATH_MAX];
+    char link_ogg[PATH_MAX];
+    snprintf(link_png, sizeof(link_png), "%s/anim.png", pdir);
+    snprintf(link_ogg, sizeof(link_ogg), "%s/ring.ogg", pdir);
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_png, link_png));
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_ogg, link_ogg));
+
+    unifi_profile_t src = {0};
+    src.welcome.enabled = true;
+    snprintf(src.welcome.file, sizeof(src.welcome.file), "anim.png");
+    src.ring_button.enabled = false;
+
+    unifi_effective_profile_t eff = {0};
+    TEST_ASSERT_TRUE(unifi_profile_resolve_effective(&src, pdir, NULL, &eff));
+    error_return_t err = unifi_effective_profile_validate_assets(&eff);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
+
+    src.welcome.enabled = false;
+    src.ring_button.enabled = true;
+    snprintf(src.ring_button.file, sizeof(src.ring_button.file), "ring.ogg");
+    TEST_ASSERT_TRUE(unifi_profile_resolve_effective(&src, pdir, NULL, &eff));
+    err = unifi_effective_profile_validate_assets(&eff);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
+}
+
+void test_ipc_parse_rejects_null_and_malformed_payloads_without_crash_or_leaks(void) {
+    profile_state_t st = {0};
+    unifi_ipc_raw_t raw = {0};
+
+    /* NULL arguments and NULL JSON buffers */
+    TEST_ASSERT_FALSE(unifi_ipc_parse_apply_response(NULL, &st));
+    TEST_ASSERT_FALSE(unifi_ipc_parse_apply_response(&raw, NULL));
+    TEST_ASSERT_FALSE(unifi_ipc_parse_apply_response(&raw, &st));
+    TEST_ASSERT_FALSE(unifi_ipc_parse_validate_response(NULL, &st));
+    TEST_ASSERT_FALSE(unifi_ipc_parse_validate_response(&raw, NULL));
+    TEST_ASSERT_FALSE(unifi_ipc_parse_validate_response(&raw, &st));
+
+    raw.lcm_gui_json = "[]";
+    raw.sounds_leds_json = NULL;
+    TEST_ASSERT_FALSE(unifi_ipc_parse_validate_response(&raw, &st));
+    raw.lcm_gui_json = NULL;
+    raw.sounds_leds_json = "[]";
+    TEST_ASSERT_FALSE(unifi_ipc_parse_validate_response(&raw, &st));
+
+    /* Empty arrays [] must succeed cleanly (avoiding calloc(0) pitfalls) */
+    raw.lcm_gui_json = "{\"response\":{\"payload\":{\"customAnimations\":[]}}}";
+    raw.sounds_leds_json = "{\"response\":{\"payload\":{\"customSounds\":[]}}}";
+    TEST_ASSERT_TRUE(unifi_ipc_parse_apply_response(&raw, &st));
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_animation_count);
+    TEST_ASSERT_NULL(st.custom_animations);
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_sound_count);
+    TEST_ASSERT_NULL(st.custom_sounds);
+    state_free_profile_state(&st);
+
+    raw.lcm_gui_json = "[]";
+    raw.sounds_leds_json = "[]";
+    TEST_ASSERT_TRUE(unifi_ipc_parse_validate_response(&raw, &st));
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_animation_count);
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_sound_count);
+    state_free_profile_state(&st);
+
+    /* Disabled animation/sound with empty "" file remains valid */
+    raw.lcm_gui_json = "[{\"guiId\":\"WELCOME\",\"file\":\"\",\"enable\":false}]";
+    raw.sounds_leds_json = "[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":\"\",\"enable\":false}]";
+    TEST_ASSERT_TRUE(unifi_ipc_parse_validate_response(&raw, &st));
+    TEST_ASSERT_EQUAL_UINT(1, st.custom_animation_count);
+    TEST_ASSERT_EQUAL_STRING("", st.custom_animations[0].file);
+    TEST_ASSERT_EQUAL_UINT(1, st.custom_sound_count);
+    TEST_ASSERT_EQUAL_STRING("", st.custom_sounds[0].file);
+    state_free_profile_state(&st);
+
+    /* Malformed animation entries (non-object, missing/non-string file or guiId) */
+    static const char *bad_anims[] = {
+        "[123]",
+        "[null]",
+        "[\"not-an-object\"]",
+        "[{\"guiId\":\"WELCOME\"}]",
+        "[{\"file\":\"anim.png\"}]",
+        "[{\"guiId\":\"WELCOME\",\"file\":123}]",
+        "[{\"guiId\":null,\"file\":\"anim.png\"}]"
+    };
+    raw.sounds_leds_json = "[]";
+    for (size_t i = 0; i < sizeof(bad_anims) / sizeof(bad_anims[0]); i++) {
+        raw.lcm_gui_json = (char *)bad_anims[i];
+        TEST_ASSERT_FALSE_MESSAGE(unifi_ipc_parse_validate_response(&raw, &st), bad_anims[i]);
+        TEST_ASSERT_NULL(st.custom_animations);
+        TEST_ASSERT_EQUAL_UINT(0, st.custom_animation_count);
+    }
+
+    /* Mid-parse failure: valid animations followed by malformed sounds must clean up animations (no leaks) */
+    static const char *bad_sounds[] = {
+        "[123]",
+        "[{\"soundStateName\":\"RING_BUTTON_PRESSED\"}]",
+        "[{\"file\":\"ring.ogg\"}]",
+        "[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":false}]",
+        "[{\"soundStateName\":42,\"file\":\"ring.ogg\"}]"
+    };
+    raw.lcm_gui_json = "[{\"guiId\":\"WELCOME\",\"file\":\"anim.png\",\"count\":10,\"durationMs\":500,\"enable\":true,\"loop\":false}]";
+    for (size_t i = 0; i < sizeof(bad_sounds) / sizeof(bad_sounds[0]); i++) {
+        raw.sounds_leds_json = (char *)bad_sounds[i];
+        TEST_ASSERT_FALSE_MESSAGE(unifi_ipc_parse_validate_response(&raw, &st), bad_sounds[i]);
+        TEST_ASSERT_NULL(st.custom_animations);
+        TEST_ASSERT_EQUAL_UINT(0, st.custom_animation_count);
+        TEST_ASSERT_NULL(st.custom_sounds);
+        TEST_ASSERT_EQUAL_UINT(0, st.custom_sound_count);
+    }
+
+    /* Apply response mid-parse failure (valid animations + malformed sounds) */
+    raw.lcm_gui_json = "{\"response\":{\"payload\":{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"anim.png\",\"enable\":true}]}}}";
+    raw.sounds_leds_json = "{\"response\":{\"payload\":{\"customSounds\":[{\"file\":\"ring.ogg\"}]}}}";
+    TEST_ASSERT_FALSE(unifi_ipc_parse_apply_response(&raw, &st));
+    TEST_ASSERT_NULL(st.custom_animations);
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_animation_count);
+    TEST_ASSERT_NULL(st.custom_sounds);
+    TEST_ASSERT_EQUAL_UINT(0, st.custom_sound_count);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -635,6 +780,12 @@ int main(void) {
     RUN_TEST(test_profile_resolver_matrix_and_preserves_original);
     RUN_TEST(test_profile_resolver_virtual_default_profile_construction);
     RUN_TEST(test_profile_effective_asset_validation_errors_and_no_fallback_on_invalid_profile_asset);
+
+    /* Symlink containment regression tests */
+    RUN_TEST(test_profile_json_and_resolver_reject_symlink_escapes);
+
+    /* IPC JSON parsing hardening regression tests */
+    RUN_TEST(test_ipc_parse_rejects_null_and_malformed_payloads_without_crash_or_leaks);
 
     return UNITY_END();
 }

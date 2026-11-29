@@ -128,8 +128,11 @@ static int cfg_get_int_from_env_json_default(const cJSON *root, const char *json
 }
 
 static bool preset_key_exists(const config_preset_item_t *items, size_t count, const char *key) {
+    if (!items || !key) {
+        return false;
+    }
     for (size_t i = 0; i < count; i++) {
-        if (strcmp(items[i].key_name, key) == 0) return true;
+        if (items[i].key_name && strcmp(items[i].key_name, key) == 0) return true;
     }
     return false;
 }
@@ -263,6 +266,10 @@ static void config_load_presets(config_preset_t *preset_cfg, const cJSON *preset
         }
         
         char *key_name = json_strdup_normalized(item, "name");
+        if (!key_name) {
+            LOG_WARN("Invalid preset entry at index %zu (empty or whitespace-only name).", i);
+            continue;
+        }
 
         if (preset_key_exists(items, out, key_name)) {
             LOG_WARN("Duplicate preset name (case/space-insensitive) '%s' at index %zu", name, i);
@@ -306,8 +313,11 @@ fail:
 }
 
 static bool sfx_preset_key_exists(const config_sfx_preset_item_t *items, size_t count, const char *key) {
+    if (!items || !key) {
+        return false;
+    }
     for (size_t i = 0; i < count; i++) {
-        if (strcmp(items[i].key_name, key) == 0) return true;
+        if (items[i].key_name && strcmp(items[i].key_name, key) == 0) return true;
     }
     return false;
 }
@@ -355,6 +365,10 @@ static void config_load_sfx_presets(config_sfx_preset_t *sfx_cfg, const cJSON *p
         }
         
         char *key_name = json_strdup_normalized(item, "name");
+        if (!key_name) {
+            LOG_WARN("Invalid sfx preset entry at index %zu (empty or whitespace-only name).", i);
+            continue;
+        }
 
         if (sfx_preset_key_exists(items, out, key_name)) {
             LOG_WARN("Duplicate preset name (case/space-insensitive) '%s' at index %zu", name, i);

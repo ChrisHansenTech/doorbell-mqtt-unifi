@@ -581,6 +581,45 @@ void test_config_default_assets_validation_errors(void) {
     }
 }
 
+void test_config_skips_whitespace_only_preset_and_sfx_names(void) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/ws_names.json", g_tmp_dir);
+    TEST_ASSERT_TRUE(test_write_text(
+        path,
+        "{\n"
+        "  \"mqtt\": {},\n"
+        "  \"ssh\": {},\n"
+        "  \"unifi\": {},\n"
+        "  \"presets\": [\n"
+        "    { \"name\": \"   \", \"directory\": \"first_ws\" },\n"
+        "    { \"name\": \"Valid Preset\", \"directory\": \"valid_dir\" },\n"
+        "    { \"name\": \"\\t\\n\", \"directory\": \"second_ws\" }\n"
+        "  ],\n"
+        "  \"sfx\": {\n"
+        "    \"defaultVolume\": 80,\n"
+        "    \"presets\": [\n"
+        "      { \"name\": \"   \", \"file\": \"ws1.ogg\" },\n"
+        "      { \"name\": \"Valid Sfx\", \"file\": \"chime.ogg\" },\n"
+        "      { \"name\": \"\\t\\n\", \"file\": \"ws2.ogg\" }\n"
+        "    ]\n"
+        "  }\n"
+        "}\n"
+    ));
+
+    config_t cfg = {0};
+    TEST_ASSERT_TRUE(config_load(path, &cfg));
+    TEST_ASSERT_EQUAL_UINT(1, cfg.preset_cfg.count);
+    TEST_ASSERT_EQUAL_STRING("Valid Preset", cfg.preset_cfg.items[0].display_name);
+    TEST_ASSERT_EQUAL_STRING("valid preset", cfg.preset_cfg.items[0].key_name);
+    TEST_ASSERT_EQUAL_STRING("valid_dir", cfg.preset_cfg.items[0].directory);
+
+    TEST_ASSERT_EQUAL_UINT(1, cfg.sfx_preset_cfg.count);
+    TEST_ASSERT_EQUAL_STRING("Valid Sfx", cfg.sfx_preset_cfg.items[0].name);
+    TEST_ASSERT_EQUAL_STRING("valid sfx", cfg.sfx_preset_cfg.items[0].key_name);
+    TEST_ASSERT_EQUAL_STRING("chime.ogg", cfg.sfx_preset_cfg.items[0].file);
+    config_free(&cfg);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -616,6 +655,9 @@ int main(void) {
     RUN_TEST(test_config_default_assets_disabled_preserves_legacy_and_default_preset);
     RUN_TEST(test_config_default_assets_rejects_preset_name_conflicts_case_insensitive);
     RUN_TEST(test_config_default_assets_validation_errors);
+
+    /* Whitespace-only preset name hardening regression test */
+    RUN_TEST(test_config_skips_whitespace_only_preset_and_sfx_names);
 
     return UNITY_END();
 }

@@ -1,3 +1,7 @@
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "utils.h"
 #include "errors.h"
 #include "logger.h"
@@ -641,5 +645,170 @@ bool utils_move_file_cross_fs(const char *old_path, const char *new_path) {
         return false;
     }
 
+    return true;
+}
+
+bool utils_path_is_within_dir(const char *root_dir, const char *candidate_path, bool require_strict_child) {
+    if (!root_dir || root_dir[0] == '\0' || !candidate_path || candidate_path[0] == '\0') {
+        return false;
+    }
+
+    char resolved_root[PATH_MAX];
+    char resolved_target[PATH_MAX];
+
+    if (!realpath(root_dir, resolved_root) || !realpath(candidate_path, resolved_target)) {
+        return false;
+    }
+
+    size_t root_len = strlen(resolved_root);
+    if (strcmp(resolved_target, resolved_root) == 0) {
+        return !require_strict_child;
+    }
+
+    if (root_len == 1 && resolved_root[0] == '/') {
+        return resolved_target[0] == '/';
+    }
+
+    return strncmp(resolved_target, resolved_root, root_len) == 0 &&
+           resolved_target[root_len] == '/';
+}
+
+utils_contained_status_t utils_validate_contained_dir(const char *base_dir, const char *subdir_name) {
+    if (!base_dir || base_dir[0] == '\0' || !utils_is_valid_directory_name(subdir_name)) {
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    int dir_fd = open(base_dir, O_RDONLY | O_DIRECTORY);
+    if (dir_fd < 0) {
+        int err = errno;
+        return (err == ENOENT || err == ENOTDIR) ? UTILS_CONTAINED_NOT_FOUND : UTILS_CONTAINED_INVALID;
+    }
+
+    int child_fd = openat(dir_fd, subdir_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (child_fd < 0) {
+        int err = errno;
+        if (err == ELOOP) {
+            close(dir_fd);
+            return UTILS_CONTAINED_INVALID;
+        }
+        if (err == ENOTDIR) {
+            struct stat st;
+            if (fstatat(dir_fd, subdir_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)) {
+                close(dir_fd);
+                return UTILS_CONTAINED_INVALID;
+            }
+            close(dir_fd);
+            return UTILS_CONTAINED_NOT_FOUND;
+        }
+        close(dir_fd);
+        return (err == ENOENT) ? UTILS_CONTAINED_NOT_FOUND : UTILS_CONTAINED_INVALID;
+    }
+
+    struct stat child_st;
+    if (fstat(child_fd, &child_st) != 0 || !S_ISDIR(child_st.st_mode)) {
+        close(child_fd);
+        close(dir_fd);
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    char candidate_path[PATH_MAX];
+    bool contained = utils_build_path(candidate_path, sizeof(candidate_path), base_dir, subdir_name) &&
+                     utils_path_is_within_dir(base_dir, candidate_path, true);
+
+    close(child_fd);
+    close(dir_fd);
+
+    return contained ? UTILS_CONTAINED_OK : UTILS_CONTAINED_INVALID;
+}
+
+utils_contained_status_t utils_open_contained_file(const char *base_dir, const char *filename, int *out_fd) {
+    if (!base_dir || base_dir[0] == '\0' || !filename || !out_fd || !utils_is_safe_single_segment(filename)) {
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    *out_fd = -1;
+
+    int dir_fd = open(base_dir, O_RDONLY | O_DIRECTORY);
+    if (dir_fd < 0) {
+        int err = errno;
+        return (err == ENOENT || err == ENOTDIR) ? UTILS_CONTAINED_NOT_FOUND : UTILS_CONTAINED_INVALID;
+    }
+
+    int fd = openat(dir_fd, filename, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        int err = errno;
+        close(dir_fd);
+        if (err == ENOENT) {
+            return UTILS_CONTAINED_NOT_FOUND;
+        }
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        close(dir_fd);
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    char candidate_path[PATH_MAX];
+    if (!utils_build_path(candidate_path, sizeof(candidate_path), base_dir, filename) ||
+        !utils_path_is_within_dir(base_dir, candidate_path, true)) {
+        close(fd);
+        close(dir_fd);
+        return UTILS_CONTAINED_INVALID;
+    }
+
+    close(dir_fd);
+    *out_fd = fd;
+    return UTILS_CONTAINED_OK;
+}
+
+bool utils_read_contained_file(const char *base_dir, const char *filename, char **out, size_t *out_len) {
+    if (!out) {
+        return false;
+    }
+    *out = NULL;
+
+    int fd = -1;
+    if (utils_open_contained_file(base_dir, filename, &fd) != UTILS_CONTAINED_OK) {
+        return false;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
+        close(fd);
+        return false;
+    }
+
+    FILE *file = fdopen(fd, "rb");
+    if (!file) {
+        close(fd);
+        return false;
+    }
+
+    size_t length = (size_t)st.st_size;
+    char *buffer = malloc(length + 1);
+    if (!buffer) {
+        LOG_ERROR("Unable to allocate %zu bytes for contained file '%s/%s'", length, base_dir, filename);
+        fclose(file);
+        return false;
+    }
+
+    size_t bytes_read = fread(buffer, 1, length, file);
+    if (bytes_read != length) {
+        LOG_ERROR("Short read: only %zu of %zu bytes read from file '%s/%s'", bytes_read, length, base_dir, filename);
+        free(buffer);
+        fclose(file);
+        return false;
+    }
+
+    buffer[length] = '\0';
+    *out = buffer;
+    if (out_len) {
+        *out_len = length;
+    }
+
+    fclose(file);
     return true;
 }

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     const char *remote_temp_path;
@@ -273,11 +274,19 @@ static error_return_t unifi_stage_single_asset(
         goto out;
     }
 
-    if (!utils_file_exists(asset_file_path)) {
+    int asset_fd = -1;
+    utils_contained_status_t asset_status = utils_open_contained_file(asset_dir, asset_filename, &asset_fd);
+    if (asset_status == UTILS_CONTAINED_NOT_FOUND) {
         LOG_ERROR("%s file '%s' does not exist", label, asset_file_path);
         err = error_createf(ERROR_FILE_NOT_FOUND, "%s %s does not exist", label, asset_filename);
         goto out;
     }
+    if (asset_status != UTILS_CONTAINED_OK) {
+        LOG_ERROR("%s file '%s' failed containment check", label, asset_file_path);
+        err = error_createf(ERROR_FILE_TYPE_INVALID, "%s %s is not a contained regular file", label, asset_filename);
+        goto out;
+    }
+    close(asset_fd);
 
     err = utils_is_valid_file(asset_file_path, cls);
     if (err.error_code != ERROR_NONE) {

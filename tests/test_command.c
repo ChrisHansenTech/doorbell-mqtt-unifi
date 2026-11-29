@@ -1025,6 +1025,229 @@ void test_command_download_assets_temp_dir_and_rename_failure_recovery(void) {
     TEST_ASSERT_EQUAL_INT(0, remove(blocker));
 }
 
+void test_command_apply_custom_honors_profiles_dir_regardless_of_cwd(void) {
+    /* Create an isolated working directory containing NO ./profiles folder */
+    char other_cwd[PATH_MAX];
+    snprintf(other_cwd, sizeof(other_cwd), "%s/other_cwd", g_tmp_dir);
+    TEST_ASSERT_TRUE(utils_create_directory(other_cwd));
+    TEST_ASSERT_EQUAL_INT(0, chdir(other_cwd));
+
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    g_mock_ssh.exec_cb = cmd_exec_cb;
+    g_mock_ssh.upload_cb = cmd_upload_cb;
+    g_mock_ssh.download_cb = cmd_download_cb;
+
+    command_apply_custom(&g_ctx, "my_custom", 9);
+
+    TEST_ASSERT_EQUAL_INT(0, chdir(g_tmp_dir));
+
+    const mock_mqtt_publish_t *applied = mock_mqtt_find_last_publish("/last_applied_profile");
+    TEST_ASSERT_NOT_NULL(applied);
+    TEST_ASSERT_EQUAL_STRING("my_custom", applied->payload);
+    TEST_ASSERT_EQUAL_STRING("none", mock_mqtt_find_last_publish("/preset/selected")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_NONE, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
+void test_command_apply_custom_rejects_traversal_nul_and_symlinks(void) {
+    /* First apply valid Christmas preset so persisted state exists */
+    command_set_preset(&g_ctx, "Christmas", 9);
+    TEST_ASSERT_EQUAL_STRING("Christmas", mock_mqtt_find_last_publish("/last_applied_profile")->payload);
+
+    /* Create a symlink inside g_profiles_dir pointing outside to sibling test-profile */
+    char sym_dir[PATH_MAX];
+    char outside_target[PATH_MAX];
+    snprintf(sym_dir, sizeof(sym_dir), "%s/symlink_escape", g_profiles_dir);
+    snprintf(outside_target, sizeof(outside_target), "%s/test-profile", g_tmp_dir);
+    TEST_ASSERT_EQUAL_INT(0, symlink(outside_target, sym_dir));
+
+    static const char *bad_payloads[] = {
+        "../test-profile",
+        "../../etc",
+        "a/b",
+        ".state",
+        "/tmp",
+        "a\\b",
+        "trailing.",
+        "symlink_escape"
+    };
+
+    for (size_t i = 0; i < sizeof(bad_payloads) / sizeof(bad_payloads[0]); i++) {
+        mock_mqtt_reset();
+        mock_ssh_reset();
+        g_mock_ssh.exec_cb = cmd_exec_cb;
+        g_mock_ssh.upload_cb = cmd_upload_cb;
+        g_mock_ssh.download_cb = cmd_download_cb;
+
+        command_apply_custom(&g_ctx, bad_payloads[i], strlen(bad_payloads[i]));
+
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, g_mock_ssh.create_calls, bad_payloads[i]);
+        TEST_ASSERT_NULL_MESSAGE(mock_mqtt_find_last_publish("/last_applied_profile"), bad_payloads[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("idle", mock_mqtt_find_last_publish("/status")->payload, bad_payloads[i]);
+        const mock_mqtt_publish_t *err_pub = mock_mqtt_find_last_publish("/last_error");
+        TEST_ASSERT_NOT_NULL_MESSAGE(err_pub, bad_payloads[i]);
+        cJSON *err = cJSON_Parse(err_pub->payload);
+        TEST_ASSERT_NOT_NULL(err);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint, bad_payloads[i]);
+        cJSON_Delete(err);
+    }
+
+    /* Embedded NUL in MQTT payload must be rejected without truncation */
+    const char embedded_nul[] = "my_custom\0../test-profile";
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    command_apply_custom(&g_ctx, embedded_nul, sizeof(embedded_nul) - 1);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_applied_profile"));
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* Overlong payload (> 255 bytes) must be rejected */
+    char long_payload[300];
+    memset(long_payload, 'a', sizeof(long_payload));
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    command_apply_custom(&g_ctx, long_payload, sizeof(long_payload));
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* Persisted state must remain intact ("Christmas") */
+    applied_state_t st = {0};
+    TEST_ASSERT_EQUAL_INT(ERROR_NONE, state_load(&st, g_state_dir));
+    TEST_ASSERT_EQUAL_STRING("Christmas", st.profile_name);
+    state_applied_free(&st);
+
+    /* Valid non-existent single-segment directory still reports ERROR_PROFILE_NOT_FOUND */
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    command_apply_custom(&g_ctx, "does_not_exist_yet", 18);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_NOT_FOUND, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* Subsequent valid custom profile apply still recovers cleanly */
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    g_mock_ssh.exec_cb = cmd_exec_cb;
+    g_mock_ssh.upload_cb = cmd_upload_cb;
+    g_mock_ssh.download_cb = cmd_download_cb;
+    command_apply_custom(&g_ctx, "my_custom", 9);
+    TEST_ASSERT_EQUAL_STRING("my_custom", mock_mqtt_find_last_publish("/last_applied_profile")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+}
+
+void test_command_apply_custom_rejects_symlink_profile_json_and_assets(void) {
+    /* 1. Symlinked profile.json pointing outside profile dir */
+    char sym_json_dir[512];
+    char sym_json_path[PATH_MAX];
+    char target_json[PATH_MAX];
+    snprintf(sym_json_dir, sizeof(sym_json_dir), "%s/sym_json", g_profiles_dir);
+    snprintf(sym_json_path, sizeof(sym_json_path), "%s/profile.json", sym_json_dir);
+    snprintf(target_json, sizeof(target_json), "%s/test-profile/profile.json", g_tmp_dir);
+    TEST_ASSERT_TRUE(utils_create_directory(sym_json_dir));
+    TEST_ASSERT_EQUAL_INT(0, symlink(target_json, sym_json_path));
+
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    command_apply_custom(&g_ctx, "sym_json", 8);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* 2. Symlinked asset file pointing outside profile dir */
+    char sym_asset_dir[512];
+    char asset_link[PATH_MAX];
+    char target_png[PATH_MAX];
+    snprintf(sym_asset_dir, sizeof(sym_asset_dir), "%s/sym_asset", g_profiles_dir);
+    TEST_ASSERT_TRUE(test_create_valid_profile_dir(sym_asset_dir, "anim.png", "ring.ogg", true, true));
+    snprintf(asset_link, sizeof(asset_link), "%s/anim.png", sym_asset_dir);
+    snprintf(target_png, sizeof(target_png), "%s/test-profile/anim.png", g_tmp_dir);
+    TEST_ASSERT_EQUAL_INT(0, remove(asset_link));
+    TEST_ASSERT_EQUAL_INT(0, symlink(target_png, asset_link));
+
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    command_apply_custom(&g_ctx, "sym_asset", 9);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
+void test_command_malformed_ipc_response_and_corrupted_state_recovery(void) {
+    /* 1. Establish valid persisted state via Christmas preset */
+    command_set_preset(&g_ctx, "Christmas", 9);
+    TEST_ASSERT_EQUAL_STRING("Christmas", mock_mqtt_find_last_publish("/last_applied_profile")->payload);
+
+    /* 2. Apply with malformed IPC response (missing "file" in customAnimations) -> ERROR_STATE_PARSE_FAILED, preserves prior state */
+    mock_mqtt_reset();
+    g_ipc_apply_lcm = "{\"response\":{\"payload\":{\"customAnimations\":[{\"guiId\":\"WELCOME\"}]}}}";
+    command_apply_custom(&g_ctx, "my_custom", 9);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    applied_state_t st = {0};
+    TEST_ASSERT_EQUAL_INT(ERROR_NONE, state_load(&st, g_state_dir));
+    TEST_ASSERT_EQUAL_STRING("Christmas", st.profile_name);
+    state_applied_free(&st);
+
+    /* 3. Validate with malformed IPC sound response (missing "soundStateName") -> ERROR_STATE_PARSE_FAILED + "unknown" */
+    mock_mqtt_reset();
+    g_ipc_val_snd = "[{\"file\":\"ring.ogg\"}]";
+    command_validate_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("unknown", mock_mqtt_find_last_publish("/profile_validation")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* Restore valid IPC mock responses */
+    g_ipc_apply_lcm = "{\"response\":{\"payload\":{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"anim.png\",\"count\":10,\"durationMs\":1000,\"enable\":true,\"loop\":true}]}}}";
+    g_ipc_val_snd = "[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":\"ring.ogg\",\"repeatTimes\":1,\"volume\":85,\"enable\":true}]";
+
+    /* 4. Corrupted persisted last_applied.json missing "hash" -> validate returns "unknown" cleanly */
+    char state_path[PATH_MAX];
+    snprintf(state_path, sizeof(state_path), "%s/last_applied.json", g_state_dir);
+    TEST_ASSERT_TRUE(test_write_text(state_path, "{\"profileName\":\"Christmas\",\"applyMethod\":\"ipc\"}"));
+    mock_mqtt_reset();
+    command_validate_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("unknown", mock_mqtt_find_last_publish("/profile_validation")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+
+    /* 5. Corrupted persisted last_applied.json missing "profileName" -> reapply returns ERROR_STATE_PARSE_FAILED cleanly */
+    TEST_ASSERT_TRUE(test_write_text(state_path, "{}"));
+    mock_mqtt_reset();
+    command_reapply_last_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -1056,6 +1279,14 @@ int main(void) {
     RUN_TEST(test_command_play_sfx_preset_guards_and_missing_preset_recovery);
     RUN_TEST(test_command_validate_profile_guards_and_parse_failure_error);
     RUN_TEST(test_command_download_assets_temp_dir_and_rename_failure_recovery);
+
+    /* Custom profile path resolution and symlink containment tests */
+    RUN_TEST(test_command_apply_custom_honors_profiles_dir_regardless_of_cwd);
+    RUN_TEST(test_command_apply_custom_rejects_traversal_nul_and_symlinks);
+    RUN_TEST(test_command_apply_custom_rejects_symlink_profile_json_and_assets);
+
+    /* Malformed IPC JSON and corrupted state recovery tests */
+    RUN_TEST(test_command_malformed_ipc_response_and_corrupted_state_recovery);
 
     return UNITY_END();
 }

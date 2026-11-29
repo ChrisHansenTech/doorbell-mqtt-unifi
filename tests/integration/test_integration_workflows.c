@@ -443,6 +443,59 @@ void test_integration_default_assets_seasonal_switch_validate_and_reapply_lifecy
     TEST_ASSERT_NOT_NULL(mock_mqtt_find_last_publish("/last_download/time/attributes"));
 }
 
+void test_integration_apply_custom_honors_profiles_dir_and_rejects_traversal(void) {
+    /* Create valid custom directory under g_profiles_dir and a sibling dir outside g_profiles_dir */
+    char custom_dir[PATH_MAX];
+    char outside_dir[PATH_MAX];
+    char isolated_cwd[PATH_MAX];
+    snprintf(custom_dir, sizeof(custom_dir), "%s/my_custom", g_profiles_dir);
+    snprintf(outside_dir, sizeof(outside_dir), "%s/outside_profile", g_tmp_dir);
+    snprintf(isolated_cwd, sizeof(isolated_cwd), "%s/isolated_cwd", g_tmp_dir);
+
+    TEST_ASSERT_TRUE(test_create_valid_profile_dir(custom_dir, "cust.png", "cust.ogg", true, true));
+    TEST_ASSERT_TRUE(test_create_valid_profile_dir(outside_dir, "out.png", "out.ogg", true, true));
+    TEST_ASSERT_TRUE(utils_create_directory(isolated_cwd));
+
+    /* Switch CWD so ./profiles does NOT exist (simulating Docker /app with /profiles) */
+    TEST_ASSERT_EQUAL_INT(0, chdir(isolated_cwd));
+
+    /* 1. Traversal payload over MQTT must be rejected with ERROR_PROFILE_INVALID and zero SSH calls */
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    g_mock_ssh.exec_cb = sim_doorbell_exec;
+    g_mock_ssh.upload_cb = sim_doorbell_upload;
+    g_mock_ssh.download_cb = sim_doorbell_download;
+
+    dispatch_mqtt_command("cmd/apply_custom", "../outside_profile");
+
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.create_calls);
+    TEST_ASSERT_NULL(mock_mqtt_find_last_publish("/last_applied_profile"));
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* 2. Valid custom profile under g_profiles_dir must apply and validate cleanly */
+    mock_mqtt_reset();
+    mock_ssh_reset();
+    g_mock_ssh.exec_cb = sim_doorbell_exec;
+    g_mock_ssh.upload_cb = sim_doorbell_upload;
+    g_mock_ssh.download_cb = sim_doorbell_download;
+
+    dispatch_mqtt_command("cmd/apply_custom", "my_custom");
+
+    TEST_ASSERT_EQUAL_STRING("my_custom", mock_mqtt_find_last_publish("/last_applied_profile")->payload);
+    TEST_ASSERT_EQUAL_STRING("none", mock_mqtt_find_last_publish("/preset/selected")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+
+    mock_mqtt_reset();
+    dispatch_mqtt_command("cmd/validate_profile", "PRESS");
+    TEST_ASSERT_EQUAL_STRING("match", mock_mqtt_find_last_publish("/profile_validation")->payload);
+
+    TEST_ASSERT_EQUAL_INT(0, chdir(g_tmp_dir));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -452,6 +505,7 @@ int main(void) {
     RUN_TEST(test_integration_legacy_migration_and_ha_connect_state_restore);
     RUN_TEST(test_integration_ssh_timeout_error_propagation_and_recovery);
     RUN_TEST(test_integration_default_assets_seasonal_switch_validate_and_reapply_lifecycle);
+    RUN_TEST(test_integration_apply_custom_honors_profiles_dir_and_rejects_traversal);
 
     return UNITY_END();
 }

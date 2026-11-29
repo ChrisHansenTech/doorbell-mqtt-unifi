@@ -361,6 +361,97 @@ void test_copy_and_move_file(void) {
     TEST_ASSERT_TRUE(utils_file_exists(moved));
 }
 
+void test_path_containment_and_symlink_protection(void) {
+    char root[512];
+    char sibling[512];
+    char child_dir[PATH_MAX];
+    char child_file[PATH_MAX];
+    char outside_file[PATH_MAX];
+    char sym_dir[PATH_MAX];
+    char sym_file[PATH_MAX];
+    char sym_file_as_dir[PATH_MAX];
+    char broken_link[PATH_MAX];
+
+    snprintf(root, sizeof(root), "%s/profiles", g_tmp_dir);
+    snprintf(sibling, sizeof(sibling), "%s/profiles_evil", g_tmp_dir);
+    snprintf(child_dir, sizeof(child_dir), "%s/valid_dir", root);
+    snprintf(child_file, sizeof(child_file), "%s/inside.txt", root);
+    snprintf(outside_file, sizeof(outside_file), "%s/secret.txt", sibling);
+    snprintf(sym_dir, sizeof(sym_dir), "%s/link_dir", root);
+    snprintf(sym_file, sizeof(sym_file), "%s/link_file.txt", root);
+    snprintf(sym_file_as_dir, sizeof(sym_file_as_dir), "%s/link_to_file", root);
+    snprintf(broken_link, sizeof(broken_link), "%s/broken", root);
+
+    TEST_ASSERT_TRUE(utils_create_directory(root));
+    TEST_ASSERT_TRUE(utils_create_directory(sibling));
+    TEST_ASSERT_TRUE(utils_create_directory(child_dir));
+    TEST_ASSERT_TRUE(test_write_text(child_file, "inside-ok"));
+    TEST_ASSERT_TRUE(test_write_text(outside_file, "outside-secret"));
+    TEST_ASSERT_EQUAL_INT(0, symlink(sibling, sym_dir));
+    TEST_ASSERT_EQUAL_INT(0, symlink(outside_file, sym_file));
+    TEST_ASSERT_EQUAL_INT(0, symlink(outside_file, sym_file_as_dir));
+    TEST_ASSERT_EQUAL_INT(0, symlink("/no/such/target", broken_link));
+
+    /* utils_path_is_within_dir: NULL/empty/non-existent */
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(NULL, child_dir, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, NULL, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir("", child_dir, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, "", true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, "/no/such/path", true));
+
+    /* Equal path: allowed only when require_strict_child == false */
+    TEST_ASSERT_TRUE(utils_path_is_within_dir(root, root, false));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, root, true));
+
+    /* Strict child and root "/" boundary */
+    TEST_ASSERT_TRUE(utils_path_is_within_dir(root, child_dir, true));
+    TEST_ASSERT_TRUE(utils_path_is_within_dir(root, child_file, true));
+    TEST_ASSERT_TRUE(utils_path_is_within_dir("/", root, true));
+
+    /* Sibling prefix boundary & symlink escape must fail */
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, sibling, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, outside_file, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, sym_dir, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, sym_file, true));
+    TEST_ASSERT_FALSE(utils_path_is_within_dir(root, broken_link, true));
+
+    /* utils_validate_contained_dir */
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_OK, utils_validate_contained_dir(root, "valid_dir"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_NOT_FOUND, utils_validate_contained_dir(root, "missing_dir"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_NOT_FOUND, utils_validate_contained_dir(root, "inside.txt"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_NOT_FOUND, utils_validate_contained_dir("/no/such/base", "valid_dir"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_validate_contained_dir(root, "link_dir"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_validate_contained_dir(root, "link_to_file"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_validate_contained_dir(root, "broken"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_validate_contained_dir(root, "../profiles_evil"));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_validate_contained_dir(NULL, "valid_dir"));
+
+    /* utils_open_contained_file & utils_read_contained_file */
+    int fd = -1;
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_OK, utils_open_contained_file(root, "inside.txt", &fd));
+    TEST_ASSERT_TRUE(fd >= 0);
+    close(fd);
+
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_NOT_FOUND, utils_open_contained_file(root, "missing.txt", &fd));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_NOT_FOUND, utils_open_contained_file("/no/such/base", "inside.txt", &fd));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_open_contained_file(root, "link_file.txt", &fd));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_open_contained_file(root, "valid_dir", &fd));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_open_contained_file(root, "../secret.txt", &fd));
+    TEST_ASSERT_EQUAL_INT(UTILS_CONTAINED_INVALID, utils_open_contained_file(root, "inside.txt", NULL));
+
+    char *content = NULL;
+    size_t content_len = 0;
+    TEST_ASSERT_TRUE(utils_read_contained_file(root, "inside.txt", &content, &content_len));
+    TEST_ASSERT_NOT_NULL(content);
+    TEST_ASSERT_EQUAL_UINT(9, content_len);
+    TEST_ASSERT_EQUAL_STRING("inside-ok", content);
+    free(content);
+
+    TEST_ASSERT_FALSE(utils_read_contained_file(root, "link_file.txt", &content, &content_len));
+    TEST_ASSERT_NULL(content);
+    TEST_ASSERT_FALSE(utils_read_contained_file(root, "inside.txt", NULL, &content_len));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -384,6 +475,7 @@ int main(void) {
     RUN_TEST(test_is_valid_filename_edge_cases);
     RUN_TEST(test_is_valid_file_magic_headers_size_and_permissions);
     RUN_TEST(test_copy_and_move_file);
+    RUN_TEST(test_path_containment_and_symlink_protection);
 
     return UNITY_END();
 }
