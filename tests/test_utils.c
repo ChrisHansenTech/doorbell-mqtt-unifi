@@ -58,8 +58,9 @@ void test_is_valid_file_sound(void) {
 }
 
 void test_is_invalid_file_image(void) {
+    /* Fixture gif_with_png_extension.png is 1,607,604 bytes (> MAX_ASSET_SIZE_BYTES) */
     error_return_t err = utils_is_valid_file("tests/fixtures/invalid_assets/gif_with_png_extension.png", UTILS_FILE_CLASS_ANIMATION);
-    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, err.error_code);
+    TEST_ASSERT_EQUAL(ERROR_FILE_TOO_LARGE, err.error_code);
 }
 
 /* ===== Expanded tests ===== */
@@ -234,8 +235,8 @@ void test_is_valid_file_magic_headers_size_and_permissions(void) {
     TEST_ASSERT_EQUAL(ERROR_INVALID_PARAMETERS, utils_is_valid_file(NULL, UTILS_FILE_CLASS_ANIMATION).error_code);
     TEST_ASSERT_EQUAL(ERROR_INVALID_PARAMETERS, utils_is_valid_file("", UTILS_FILE_CLASS_ANIMATION).error_code);
 
-    /* Non-existent */
-    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file("/no/such/file.png", UTILS_FILE_CLASS_ANIMATION).error_code);
+    /* Non-existent (ENOENT) */
+    TEST_ASSERT_EQUAL(ERROR_FILE_NOT_FOUND, utils_is_valid_file("/no/such/file.png", UTILS_FILE_CLASS_ANIMATION).error_code);
 
     /* Directory is not regular file */
     TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(g_tmp_dir, UTILS_FILE_CLASS_ANIMATION).error_code);
@@ -245,23 +246,47 @@ void test_is_valid_file_magic_headers_size_and_permissions(void) {
     TEST_ASSERT_TRUE(test_write_bytes(fpath, (const unsigned char *)"", 0));
     TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION).error_code);
 
+    /* Non-directory path component (ENOTDIR) -> ERROR_FILE_NOT_FOUND */
+    char notdir_path[PATH_MAX];
+    snprintf(notdir_path, sizeof(notdir_path), "%s/empty.png/child.png", g_tmp_dir);
+    TEST_ASSERT_EQUAL(ERROR_FILE_NOT_FOUND, utils_is_valid_file(notdir_path, UTILS_FILE_CLASS_ANIMATION).error_code);
+
+    /* Oversized valid PNG (> 1,048,576 bytes) -> ERROR_FILE_TOO_LARGE */
+    snprintf(fpath, sizeof(fpath), "%s/oversized.png", g_tmp_dir);
+    size_t big_sz = 1048577;
+    unsigned char *big_buf = calloc(1, big_sz);
+    TEST_ASSERT_NOT_NULL(big_buf);
+    static const unsigned char png_sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    memcpy(big_buf, png_sig, sizeof(png_sig));
+    TEST_ASSERT_TRUE(test_write_bytes(fpath, big_buf, big_sz));
+    free(big_buf);
+    TEST_ASSERT_EQUAL(ERROR_FILE_TOO_LARGE, utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION).error_code);
+
     /* Unsupported extension */
     snprintf(fpath, sizeof(fpath), "%s/sound.mp3", g_tmp_dir);
     TEST_ASSERT_TRUE(test_write_text(fpath, "ID3dummy"));
     TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_SOUND).error_code);
 
-    /* Valid PNG, OGG, WAV */
+    /* Valid PNG, OGG, WAV and class-mismatch diagnostic messages */
     snprintf(fpath, sizeof(fpath), "%s/good.png", g_tmp_dir);
     TEST_ASSERT_TRUE(test_write_minimal_png(fpath));
     TEST_ASSERT_EQUAL(ERROR_NONE, utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION).error_code);
-    /* Wrong class for PNG */
-    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_SOUND).error_code);
-    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, (utils_file_class_t)99).error_code);
+
+    error_return_t err = utils_is_valid_file(fpath, UTILS_FILE_CLASS_SOUND);
+    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, err.error_code);
+    TEST_ASSERT_EQUAL_STRING("File is not a valid sound (ogg/wav) file (detected type=png)", err.message);
+
+    err = utils_is_valid_file(fpath, (utils_file_class_t)99);
+    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, err.error_code);
+    TEST_ASSERT_EQUAL_STRING("File is not a valid unknown file (detected type=png)", err.message);
+    TEST_ASSERT_NULL(strstr(err.message, "unkown"));
 
     snprintf(fpath, sizeof(fpath), "%s/good.ogg", g_tmp_dir);
     TEST_ASSERT_TRUE(test_write_minimal_ogg(fpath));
     TEST_ASSERT_EQUAL(ERROR_NONE, utils_is_valid_file(fpath, UTILS_FILE_CLASS_SOUND).error_code);
-    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION).error_code);
+    err = utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION);
+    TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, err.error_code);
+    TEST_ASSERT_EQUAL_STRING("File is not a valid animation (png) file (detected type=ogg)", err.message);
 
     snprintf(fpath, sizeof(fpath), "%s/good.wav", g_tmp_dir);
     TEST_ASSERT_TRUE(test_write_minimal_wav(fpath));
@@ -280,13 +305,23 @@ void test_is_valid_file_magic_headers_size_and_permissions(void) {
     TEST_ASSERT_TRUE(test_write_text(fpath, "RIFF1234NOTW"));
     TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_SOUND).error_code);
 
-    /* Permission error on unreadable file (skip chmod assertion if running as root) */
+    /* Permission error on unreadable file and inaccessible parent dir (skip chmod assertions if running as root) */
     if (geteuid() != 0) {
         snprintf(fpath, sizeof(fpath), "%s/unreadable.png", g_tmp_dir);
         TEST_ASSERT_TRUE(test_write_minimal_png(fpath));
         TEST_ASSERT_EQUAL_INT(0, chmod(fpath, 0000));
         TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(fpath, UTILS_FILE_CLASS_ANIMATION).error_code);
         (void)chmod(fpath, 0644);
+
+        char locked_dir[256];
+        char locked_file[PATH_MAX];
+        snprintf(locked_dir, sizeof(locked_dir), "%s/locked_dir", g_tmp_dir);
+        snprintf(locked_file, sizeof(locked_file), "%s/inaccessible.png", locked_dir);
+        TEST_ASSERT_TRUE(utils_create_directory(locked_dir));
+        TEST_ASSERT_TRUE(test_write_minimal_png(locked_file));
+        TEST_ASSERT_EQUAL_INT(0, chmod(locked_dir, 0000));
+        TEST_ASSERT_EQUAL(ERROR_FILE_TYPE_INVALID, utils_is_valid_file(locked_file, UTILS_FILE_CLASS_ANIMATION).error_code);
+        (void)chmod(locked_dir, 0755);
     }
 }
 

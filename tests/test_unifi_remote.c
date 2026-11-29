@@ -496,9 +496,30 @@ void test_sfx_upload_and_play_success_and_failures(void) {
     err = unifi_sfx_upload_and_play(mock_ssh_fake_session(), &sfx, sounds_dir);
     TEST_ASSERT_EQUAL_INT(ERROR_SFX_PLAY_COMMAND_FAILED, err.error_code);
 
-    /* Invalid sound file (missing) */
+    /* Missing sound file -> ERROR_FILE_NOT_FOUND */
     reset_sim_state();
     sfx.file = "missing.ogg";
+    err = unifi_sfx_upload_and_play(mock_ssh_fake_session(), &sfx, sounds_dir);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_NOT_FOUND, err.error_code);
+
+    /* Oversized sound file (> 1 MiB) -> ERROR_FILE_TOO_LARGE */
+    reset_sim_state();
+    snprintf(sfx_file, sizeof(sfx_file), "%s/oversized.ogg", sounds_dir);
+    size_t big_sz = 1048577;
+    unsigned char *big_ogg = calloc(1, big_sz);
+    TEST_ASSERT_NOT_NULL(big_ogg);
+    memcpy(big_ogg, "OggS", 4);
+    TEST_ASSERT_TRUE(test_write_bytes(sfx_file, big_ogg, big_sz));
+    free(big_ogg);
+    sfx.file = "oversized.ogg";
+    err = unifi_sfx_upload_and_play(mock_ssh_fake_session(), &sfx, sounds_dir);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TOO_LARGE, err.error_code);
+
+    /* Small corrupt sound file -> ERROR_FILE_TYPE_INVALID */
+    reset_sim_state();
+    snprintf(sfx_file, sizeof(sfx_file), "%s/corrupt.ogg", sounds_dir);
+    TEST_ASSERT_TRUE(test_write_text(sfx_file, "NOT_OGG_DATA"));
+    sfx.file = "corrupt.ogg";
     err = unifi_sfx_upload_and_play(mock_ssh_fake_session(), &sfx, sounds_dir);
     TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
 }
