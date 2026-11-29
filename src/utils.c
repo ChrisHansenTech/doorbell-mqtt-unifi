@@ -48,7 +48,7 @@ static char *utils_file_class_to_string(utils_file_class_t cls) {
         case UTILS_FILE_CLASS_SOUND:
             return "sound (ogg/wav)";
         default:
-            return "unkown";
+            return "unknown";
     }
 }
 
@@ -517,8 +517,12 @@ error_return_t utils_is_valid_file(const char *full_path, utils_file_class_t cls
     // Must exist, be a regular file, and non-empty
     struct stat st;
     if (stat(full_path, &st) != 0) {
-        LOG_WARN("stat failed for '%s': %s (errno=%d)", full_path, strerror(errno), errno);
-        return error_createf(ERROR_FILE_TYPE_INVALID, "Invalid file %s", strerror(errno));
+        int err_no = errno;
+        LOG_WARN("stat failed for '%s': %s (errno=%d)", full_path, strerror(err_no), err_no);
+        if (err_no == ENOENT || err_no == ENOTDIR) {
+            return error_createf(ERROR_FILE_NOT_FOUND, "File not found: %s", strerror(err_no));
+        }
+        return error_createf(ERROR_FILE_TYPE_INVALID, "Invalid file %s", strerror(err_no));
     }
 
     if (!S_ISREG(st.st_mode)) {
@@ -532,12 +536,12 @@ error_return_t utils_is_valid_file(const char *full_path, utils_file_class_t cls
     }
 
     if (st.st_size > MAX_ASSET_SIZE_BYTES) {
-    LOG_ERROR("File '%s' exceeds max allowed size (%zu bytes). Actual size=%lld bytes.",
-        full_path,
-        (size_t)MAX_ASSET_SIZE_BYTES,
-        (long long)st.st_size);
-    return error_createf(ERROR_FILE_TYPE_INVALID, "File exceeds max size (%zu bytes)", (size_t)MAX_ASSET_SIZE_BYTES);
-}
+        LOG_ERROR("File '%s' exceeds max allowed size (%zu bytes). Actual size=%lld bytes.",
+            full_path,
+            (size_t)MAX_ASSET_SIZE_BYTES,
+            (long long)st.st_size);
+        return error_createf(ERROR_FILE_TOO_LARGE, "File exceeds max size (%zu bytes)", (size_t)MAX_ASSET_SIZE_BYTES);
+    }
 
     // Detect by extension, enforce it matches the caller's class
     detected_type_t t = detect_type_from_ext(full_path);
@@ -547,11 +551,13 @@ error_return_t utils_is_valid_file(const char *full_path, utils_file_class_t cls
     }
 
     if (!detected_type_allowed_for_class(t, cls)) {
-        LOG_ERROR("File '%s' is not a valid %s file (detected type=%s)", 
-            full_path, 
-            utils_file_type_to_string(t), 
-            utils_file_class_to_string(cls));
-        return error_createf(ERROR_FILE_TYPE_INVALID,"File is not a valid %s file (detected type=%s)", utils_file_type_to_string(t), utils_file_class_to_string(cls));
+        LOG_ERROR("File '%s' is not a valid %s file (detected type=%s)",
+            full_path,
+            utils_file_class_to_string(cls),
+            utils_file_type_to_string(t));
+        return error_createf(ERROR_FILE_TYPE_INVALID, "File is not a valid %s file (detected type=%s)",
+            utils_file_class_to_string(cls),
+            utils_file_type_to_string(t));
     }
 
     // Validate magic header
