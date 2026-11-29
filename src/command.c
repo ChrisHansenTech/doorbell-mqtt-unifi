@@ -150,34 +150,50 @@ void command_apply_custom(const mqtt_router_ctx_t *ctx, const char *payload, siz
 
     status_set_state("uploading");
 
+    char custom_name[256];
+    if (payloadLen >= sizeof(custom_name) || memchr(payload, '\0', payloadLen) != NULL) {
+        HA_ERR(ERROR_PROFILE_INVALID, "Invalid custom profile directory payload");
+        status_set_state("idle");
+        return;
+    }
+    memcpy(custom_name, payload, payloadLen);
+    custom_name[payloadLen] = '\0';
+
     char profile_path[PATH_MAX];
     unifi_profile_t profile;
     unifi_effective_profile_t effective = {0};
 
-    if (!utils_build_path(profile_path, sizeof(profile_path), "./profiles", payload)) {
+    if (!profiles_repo_resolve_custom(custom_name, profile_path, sizeof(profile_path))) {
+        HA_ERRF(ERROR_PROFILE_INVALID, "Invalid custom profile directory '%s'", custom_name);
         status_set_state("idle");
         return;
     }
 
-    if (!utils_directory_exists(profile_path)) {
-        HA_ERRF(ERROR_PROFILE_NOT_FOUND, "Custom profile '%s' not found", payload);
+    utils_contained_status_t dir_status = utils_validate_contained_dir(profiles_repo_get_base_dir(), custom_name);
+    if (dir_status == UTILS_CONTAINED_NOT_FOUND) {
+        HA_ERRF(ERROR_PROFILE_NOT_FOUND, "Custom profile '%s' not found", custom_name);
+        status_set_state("idle");
+        return;
+    }
+    if (dir_status != UTILS_CONTAINED_OK) {
+        HA_ERRF(ERROR_PROFILE_INVALID, "Invalid custom profile directory '%s'", custom_name);
         status_set_state("idle");
         return;
     }
 
     if (!unifi_profile_load_from_file(profile_path, &profile)) {
-        HA_ERRF(ERROR_PROFILE_INVALID, "Error loading profile.json for '%s'", payload);
+        HA_ERRF(ERROR_PROFILE_INVALID, "Error loading profile.json for '%s'", custom_name);
         status_set_state("idle");
         return;
     }
 
     if (!unifi_profile_resolve_effective(&profile, profile_path, ctx->default_assets_cfg, &effective)) {
-        HA_ERRF(ERROR_PROFILE_INVALID, "Error resolving effective profile for '%s'", payload);
+        HA_ERRF(ERROR_PROFILE_INVALID, "Error resolving effective profile for '%s'", custom_name);
         status_set_state("idle");
         return;
     }
 
-    apply_effective_profile(ctx, &effective, payload, false, false, false);
+    apply_effective_profile(ctx, &effective, custom_name, false, false, false);
 }
 
 void command_download_assets(const mqtt_router_ctx_t *ctx, const char *payload, size_t payloadLen) {

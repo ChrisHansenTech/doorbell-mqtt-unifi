@@ -22,16 +22,11 @@ bool unifi_profile_load_from_file(const char *path, unifi_profile_t *p) {
         return false;
     }
 
-    if (!utils_file_exists(profile_path)) {
-        LOG_ERROR("Profile.json does not exists in '%s'", profile_path);
-        return false;
-    }
-
     memset((void*)p, 0, sizeof(*p));
 
     char *json_buffer = NULL;
 
-    if (!utils_read_file(profile_path, &json_buffer, NULL)) {
+    if (!utils_read_contained_file(path, "profile.json", &json_buffer, NULL)) {
         LOG_ERROR("Failed to read the profile file: %s", profile_path);
         return false;
     }

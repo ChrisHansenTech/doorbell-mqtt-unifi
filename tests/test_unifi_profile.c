@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static char g_tmp_dir[128];
 
@@ -619,6 +620,58 @@ void test_profile_effective_asset_validation_errors_and_no_fallback_on_invalid_p
     TEST_ASSERT_NOT_NULL(strstr(err.message, "def-ring.ogg"));
 }
 
+void test_profile_json_and_resolver_reject_symlink_escapes(void) {
+    char pdir[512];
+    char outside[512];
+    snprintf(pdir, sizeof(pdir), "%s/prof", g_tmp_dir);
+    snprintf(outside, sizeof(outside), "%s/outside", g_tmp_dir);
+    TEST_ASSERT_TRUE(utils_create_directory(pdir));
+    TEST_ASSERT_TRUE(utils_create_directory(outside));
+
+    char out_json[PATH_MAX];
+    char out_png[PATH_MAX];
+    char out_ogg[PATH_MAX];
+    snprintf(out_json, sizeof(out_json), "%s/profile.json", outside);
+    snprintf(out_png, sizeof(out_png), "%s/ext.png", outside);
+    snprintf(out_ogg, sizeof(out_ogg), "%s/ext.ogg", outside);
+    TEST_ASSERT_TRUE(test_write_text(out_json, "{\"schemaVersion\":1}"));
+    TEST_ASSERT_TRUE(test_write_minimal_png(out_png));
+    TEST_ASSERT_TRUE(test_write_minimal_ogg(out_ogg));
+
+    /* Symlinked profile.json must be rejected */
+    char link_json[PATH_MAX];
+    snprintf(link_json, sizeof(link_json), "%s/profile.json", pdir);
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_json, link_json));
+
+    unifi_profile_t loaded = {0};
+    TEST_ASSERT_FALSE(unifi_profile_load_from_file(pdir, &loaded));
+
+    /* Symlinked animation and sound assets must be rejected by resolver validation */
+    char link_png[PATH_MAX];
+    char link_ogg[PATH_MAX];
+    snprintf(link_png, sizeof(link_png), "%s/anim.png", pdir);
+    snprintf(link_ogg, sizeof(link_ogg), "%s/ring.ogg", pdir);
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_png, link_png));
+    TEST_ASSERT_EQUAL_INT(0, symlink(out_ogg, link_ogg));
+
+    unifi_profile_t src = {0};
+    src.welcome.enabled = true;
+    snprintf(src.welcome.file, sizeof(src.welcome.file), "anim.png");
+    src.ring_button.enabled = false;
+
+    unifi_effective_profile_t eff = {0};
+    TEST_ASSERT_TRUE(unifi_profile_resolve_effective(&src, pdir, NULL, &eff));
+    error_return_t err = unifi_effective_profile_validate_assets(&eff);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
+
+    src.welcome.enabled = false;
+    src.ring_button.enabled = true;
+    snprintf(src.ring_button.file, sizeof(src.ring_button.file), "ring.ogg");
+    TEST_ASSERT_TRUE(unifi_profile_resolve_effective(&src, pdir, NULL, &eff));
+    err = unifi_effective_profile_validate_assets(&eff);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -635,6 +688,9 @@ int main(void) {
     RUN_TEST(test_profile_resolver_matrix_and_preserves_original);
     RUN_TEST(test_profile_resolver_virtual_default_profile_construction);
     RUN_TEST(test_profile_effective_asset_validation_errors_and_no_fallback_on_invalid_profile_asset);
+
+    /* Symlink containment regression tests */
+    RUN_TEST(test_profile_json_and_resolver_reject_symlink_escapes);
 
     return UNITY_END();
 }

@@ -1102,6 +1102,36 @@ void test_effective_upload_fails_locally_on_missing_default_asset_and_recovers(v
     TEST_ASSERT_EQUAL_UINT(4, g_mock_ssh.upload_calls); /* anim + anim.md5 + lcm_ipc + sounds_ipc */
 }
 
+void test_effective_upload_rejects_symlink_asset_before_scp(void) {
+    char pdir[256];
+    char outside[256];
+    snprintf(pdir, sizeof(pdir), "%s/sym_prof", g_tmp_dir);
+    snprintf(outside, sizeof(outside), "%s/outside_assets", g_tmp_dir);
+    TEST_ASSERT_TRUE(utils_create_directory(pdir));
+    TEST_ASSERT_TRUE(utils_create_directory(outside));
+
+    char ext_png[PATH_MAX];
+    char link_png[PATH_MAX];
+    snprintf(ext_png, sizeof(ext_png), "%s/ext.png", outside);
+    snprintf(link_png, sizeof(link_png), "%s/anim.png", pdir);
+    TEST_ASSERT_TRUE(test_write_minimal_png(ext_png));
+    TEST_ASSERT_EQUAL_INT(0, symlink(ext_png, link_png));
+
+    unifi_profile_t profile = {0};
+    profile.welcome.enabled = true;
+    snprintf(profile.welcome.file, sizeof(profile.welcome.file), "anim.png");
+    profile.welcome.count = 1;
+    profile.welcome.duration_ms = 1000;
+
+    unifi_effective_profile_t eff = {0};
+    TEST_ASSERT_TRUE(unifi_profile_resolve_effective(&profile, pdir, NULL, &eff));
+
+    reset_sim_state();
+    error_return_t err = unifi_profile_upload_and_apply_effective(mock_ssh_fake_session(), &eff, UNIFI_APPLY_IPC, NULL);
+    TEST_ASSERT_EQUAL_INT(ERROR_FILE_TYPE_INVALID, err.error_code);
+    TEST_ASSERT_EQUAL_UINT(0, g_mock_ssh.upload_calls);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -1133,6 +1163,7 @@ int main(void) {
     RUN_TEST(test_effective_upload_mixed_sources_ipc_and_legacy);
     RUN_TEST(test_effective_upload_identical_filenames_different_contents_distinct_md5);
     RUN_TEST(test_effective_upload_fails_locally_on_missing_default_asset_and_recovers);
+    RUN_TEST(test_effective_upload_rejects_symlink_asset_before_scp);
 
     return UNITY_END();
 }

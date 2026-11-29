@@ -39,6 +39,12 @@ bool profiles_repo_resolve_preset(const char *preset_name, char *out_dir, size_t
 bool profiles_repo_resolve_custom(const char *custom_directory, char *out_dir, size_t out_len);
 
 /**
+ * @brief Return the configured profiles base directory (DOORBELL_PROFILES_DIR),
+ *        or NULL if the repository has not been initialized.
+ */
+const char *profiles_repo_get_base_dir(void);
+
+/**
  * @brief Create a temporary directory for profile downloads and return the path.
  * 
  * @param out_dir 

@@ -113,5 +113,3 @@ The behaviors below are **temporary limitations or known defects** in the curren
 
 1. **Post-connect SSH session/command/SCP timeouts**:
    TCP connection establishment enforces a fixed 10-second timeout, but established `libssh2` session operations (handshake, auth, remote command execution, and SCP transfers) do not yet call `libssh2_session_set_timeout()`.
-2. **Custom profile directory command in Docker**:
-   `command_apply_custom()` currently builds profile paths relative to `./profiles` instead of `DOORBELL_PROFILES_DIR` (`/profiles`). Testing custom directory applies inside Docker may fail with `ERROR_PROFILE_NOT_FOUND` unless `/app/profiles` exists.

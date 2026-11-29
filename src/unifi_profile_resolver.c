@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static bool copy_dir_str(char *dst, size_t dst_size, const char *src) {
     if (!dst || dst_size == 0) {
@@ -122,10 +123,17 @@ static error_return_t validate_single_effective_asset(
         return error_createf(ERROR_PATH_TOO_LONG, "Error building path for %s '%s'", label, asset_filename);
     }
 
-    if (!utils_file_exists(asset_path)) {
+    int asset_fd = -1;
+    utils_contained_status_t asset_status = utils_open_contained_file(asset_dir, asset_filename, &asset_fd);
+    if (asset_status == UTILS_CONTAINED_NOT_FOUND) {
         LOG_ERROR("%s file '%s' does not exist", label, asset_path);
         return error_createf(ERROR_FILE_NOT_FOUND, "%s '%s' does not exist", label, asset_filename);
     }
+    if (asset_status != UTILS_CONTAINED_OK) {
+        LOG_ERROR("%s file '%s' failed containment check", label, asset_path);
+        return error_createf(ERROR_FILE_TYPE_INVALID, "%s '%s' is not a contained regular file", label, asset_filename);
+    }
+    close(asset_fd);
 
     err = utils_is_valid_file(asset_path, cls);
     if (err.error_code != ERROR_NONE) {

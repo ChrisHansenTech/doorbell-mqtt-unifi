@@ -12,6 +12,7 @@
 #include <linux/limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static config_t g_cfg;
 static char g_tmp_dir[128];
@@ -244,6 +245,100 @@ void test_unifi_profiles_repo_rename_temp_dir_validation_and_truncation(void) {
     TEST_ASSERT_FALSE(utils_directory_exists(temp_dir));
 }
 
+void test_unifi_profiles_repo_resolve_custom_rejects_invalid_and_traversal_names(void) {
+    TEST_ASSERT_TRUE(profiles_repo_init(g_tmp_dir, &g_cfg.preset_cfg));
+
+    static const char *invalid_names[] = {
+        "",
+        ".",
+        "..",
+        "../escape",
+        "foo/../bar",
+        "a/b",
+        "/etc",
+        "a\\b",
+        ".hidden",
+        ".state",
+        "bad\nname",
+        "bad\tname",
+        "trailing ",
+        "trailing."
+    };
+
+    char out[PATH_MAX];
+    for (size_t i = 0; i < sizeof(invalid_names) / sizeof(invalid_names[0]); i++) {
+        memset(out, 'X', sizeof(out));
+        TEST_ASSERT_FALSE_MESSAGE(
+            profiles_repo_resolve_custom(invalid_names[i], out, sizeof(out)),
+            invalid_names[i]
+        );
+        TEST_ASSERT_EQUAL_CHAR('\0', out[0]);
+    }
+
+    /* Zero out_len must be rejected */
+    TEST_ASSERT_FALSE(profiles_repo_resolve_custom("my_custom", out, 0));
+
+    /* Overlong name (> 255 bytes) must be rejected */
+    char long_name[260];
+    memset(long_name, 'a', 256);
+    long_name[256] = '\0';
+    TEST_ASSERT_FALSE(profiles_repo_resolve_custom(long_name, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_CHAR('\0', out[0]);
+
+    /* Valid single-segment names must succeed */
+    TEST_ASSERT_TRUE(profiles_repo_resolve_custom("my_custom", out, sizeof(out)));
+    char expected[PATH_MAX];
+    snprintf(expected, sizeof(expected), "%s/my_custom", g_tmp_dir);
+    TEST_ASSERT_EQUAL_STRING(expected, out);
+
+    TEST_ASSERT_TRUE(profiles_repo_resolve_custom("new_years-2026", out, sizeof(out)));
+    snprintf(expected, sizeof(expected), "%s/new_years-2026", g_tmp_dir);
+    TEST_ASSERT_EQUAL_STRING(expected, out);
+}
+
+void test_unifi_profiles_repo_resolve_custom_rejects_symlinks(void) {
+    char profiles_root[512];
+    char outside_dir[512];
+    char sibling_prefix_dir[512];
+    snprintf(profiles_root, sizeof(profiles_root), "%s/profiles", g_tmp_dir);
+    snprintf(outside_dir, sizeof(outside_dir), "%s/outside", g_tmp_dir);
+    snprintf(sibling_prefix_dir, sizeof(sibling_prefix_dir), "%s/profiles_evil", g_tmp_dir);
+
+    TEST_ASSERT_TRUE(utils_create_directory(profiles_root));
+    TEST_ASSERT_TRUE(utils_create_directory(outside_dir));
+    TEST_ASSERT_TRUE(utils_create_directory(sibling_prefix_dir));
+
+    char real_custom[PATH_MAX];
+    snprintf(real_custom, sizeof(real_custom), "%s/real_custom", profiles_root);
+    TEST_ASSERT_TRUE(utils_create_directory(real_custom));
+
+    char link_outside[PATH_MAX];
+    char link_sibling[PATH_MAX];
+    char link_broken[PATH_MAX];
+    snprintf(link_outside, sizeof(link_outside), "%s/escape_link", profiles_root);
+    snprintf(link_sibling, sizeof(link_sibling), "%s/sibling_link", profiles_root);
+    snprintf(link_broken, sizeof(link_broken), "%s/broken_link", profiles_root);
+
+    TEST_ASSERT_EQUAL_INT(0, symlink(outside_dir, link_outside));
+    TEST_ASSERT_EQUAL_INT(0, symlink(sibling_prefix_dir, link_sibling));
+    TEST_ASSERT_EQUAL_INT(0, symlink("/no/such/nonexistent/target", link_broken));
+
+    TEST_ASSERT_TRUE(profiles_repo_init(profiles_root, &g_cfg.preset_cfg));
+
+    char out[PATH_MAX];
+    TEST_ASSERT_FALSE(profiles_repo_resolve_custom("escape_link", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_CHAR('\0', out[0]);
+
+    TEST_ASSERT_FALSE(profiles_repo_resolve_custom("sibling_link", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_CHAR('\0', out[0]);
+
+    TEST_ASSERT_FALSE(profiles_repo_resolve_custom("broken_link", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_CHAR('\0', out[0]);
+
+    TEST_ASSERT_TRUE(profiles_repo_resolve_custom("real_custom", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING(real_custom, out);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -264,6 +359,10 @@ int main(void) {
     /* Issue #56: snprintf truncation & parameter validation regression tests */
     RUN_TEST(test_unifi_profiles_repo_create_temp_dir_truncation_and_cleanup);
     RUN_TEST(test_unifi_profiles_repo_rename_temp_dir_validation_and_truncation);
+
+    /* Custom profile path validation and symlink containment regression tests */
+    RUN_TEST(test_unifi_profiles_repo_resolve_custom_rejects_invalid_and_traversal_names);
+    RUN_TEST(test_unifi_profiles_repo_resolve_custom_rejects_symlinks);
 
     return UNITY_END();
 }
