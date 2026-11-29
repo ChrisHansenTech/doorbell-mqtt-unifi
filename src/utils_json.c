@@ -20,7 +20,7 @@ char *json_strdup_normalized(cJSON *obj, const char *key) {
 
     cJSON *value = cJSON_GetObjectItemCaseSensitive(obj, key);
 
-    if (!value || (!cJSON_IsString(value) && !value->valuestring)) {
+    if (!value || !cJSON_IsString(value) || !value->valuestring) {
         return NULL;
     }
 

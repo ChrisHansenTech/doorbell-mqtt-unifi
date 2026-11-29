@@ -221,6 +221,58 @@ void test_state_default_profile_flag_roundtrip_and_backward_compat(void) {
     state_free_profile_state(&ps);
 }
 
+void test_state_load_and_compare_malformed_json_and_null_guards(void) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/last_applied.json", g_tmp_dir);
+
+    /* Missing, null, and non-string profileName must return ERROR_STATE_PARSE_FAILED without crashing */
+    static const char *bad_profile_names[] = {
+        "{}",
+        "{\"profileName\":null,\"applyMethod\":\"ipc\"}",
+        "{\"profileName\":123,\"applyMethod\":\"ipc\"}",
+        "{\"profileName\":true,\"applyMethod\":\"ipc\"}",
+        "{\"profileName\":[],\"applyMethod\":\"ipc\"}",
+        "{\"profileName\":{},\"applyMethod\":\"ipc\"}"
+    };
+
+    for (size_t i = 0; i < sizeof(bad_profile_names) / sizeof(bad_profile_names[0]); i++) {
+        applied_state_t loaded = {0};
+        TEST_ASSERT_TRUE(test_write_text(path, bad_profile_names[i]));
+        TEST_ASSERT_EQUAL_INT_MESSAGE(
+            ERROR_STATE_PARSE_FAILED,
+            state_load(&loaded, g_tmp_dir),
+            bad_profile_names[i]
+        );
+        TEST_ASSERT_NULL(loaded.profile_name);
+        TEST_ASSERT_NULL(loaded.hash);
+    }
+
+    /* state_compare NULL guards */
+    profile_state_t ps = make_sample_state(false);
+    applied_state_t loaded = {0};
+    char active_hash[65] = {0};
+    TEST_ASSERT_EQUAL_INT(ERROR_CONFIG_INVALID, state_compare(&ps, NULL, active_hash, g_tmp_dir));
+    TEST_ASSERT_EQUAL_INT(ERROR_CONFIG_INVALID, state_compare(&ps, &loaded, NULL, g_tmp_dir));
+
+    /* state_compare IPC state missing hash, null hash, or empty hash -> ERROR_STATE_HASH_MISSING */
+    static const char *missing_hash_states[] = {
+        "{\"profileName\":\"Christmas\",\"applyMethod\":\"ipc\"}",
+        "{\"profileName\":\"Christmas\",\"applyMethod\":\"ipc\",\"hash\":null}",
+        "{\"profileName\":\"Christmas\",\"applyMethod\":\"ipc\",\"hash\":\"\"}"
+    };
+    for (size_t i = 0; i < sizeof(missing_hash_states) / sizeof(missing_hash_states[0]); i++) {
+        TEST_ASSERT_TRUE(test_write_text(path, missing_hash_states[i]));
+        TEST_ASSERT_EQUAL_INT_MESSAGE(
+            ERROR_STATE_HASH_MISSING,
+            state_compare(&ps, &loaded, active_hash, g_tmp_dir),
+            missing_hash_states[i]
+        );
+        state_applied_free(&loaded);
+    }
+
+    state_free_profile_state(&ps);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -231,6 +283,7 @@ int main(void) {
     RUN_TEST(test_state_compare_legacy_returns_validation_unavailable);
     RUN_TEST(test_state_error_and_null_handling);
     RUN_TEST(test_state_default_profile_flag_roundtrip_and_backward_compat);
+    RUN_TEST(test_state_load_and_compare_malformed_json_and_null_guards);
 
     return UNITY_END();
 }

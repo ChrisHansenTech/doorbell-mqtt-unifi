@@ -167,6 +167,40 @@ void test_utils_json_upserts(void) {
     cJSON_Delete(obj);
 }
 
+void test_utils_json_strdup_normalized_guards_all_types_and_synthetic_nodes(void) {
+    cJSON *obj = cJSON_CreateObject();
+    cJSON_AddBoolToObject(obj, "b", 1);
+    cJSON_AddNullToObject(obj, "n");
+    cJSON_AddObjectToObject(obj, "o");
+    cJSON_AddArrayToObject(obj, "a");
+    cJSON_AddNumberToObject(obj, "num", 99);
+
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "b"));
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "n"));
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "o"));
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "a"));
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "num"));
+
+    /* Synthetic non-string node carrying a non-NULL valuestring must be rejected */
+    char literal_buf[] = "  Injected  ";
+    cJSON *fake_num = cJSON_CreateNumber(7);
+    fake_num->valuestring = literal_buf;
+    cJSON_AddItemToObject(obj, "fake_num", fake_num);
+    char *res = json_strdup_normalized(obj, "fake_num");
+    fake_num->valuestring = NULL;
+    TEST_ASSERT_NULL(res);
+    free(res);
+
+    /* Synthetic cJSON_String node with NULL valuestring must be rejected without crashing */
+    cJSON *null_str = cJSON_CreateString("temp");
+    cJSON_free(null_str->valuestring);
+    null_str->valuestring = NULL;
+    cJSON_AddItemToObject(obj, "null_str", null_str);
+    TEST_ASSERT_NULL(json_strdup_normalized(obj, "null_str"));
+
+    cJSON_Delete(obj);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -181,6 +215,7 @@ int main(void) {
     RUN_TEST(test_utils_json_get_string);
     RUN_TEST(test_utils_json_get_bool_int_double);
     RUN_TEST(test_utils_json_upserts);
+    RUN_TEST(test_utils_json_strdup_normalized_guards_all_types_and_synthetic_nodes);
 
     return UNITY_END();
 }

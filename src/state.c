@@ -234,9 +234,14 @@ int state_load(applied_state_t *state, const char *state_dir) {
 
     int rc = ERROR_NONE;
 
-    state->profile_name = strdup(json_get_string(root, "profileName"));
+    const char *profile_name = json_get_string(root, "profileName");
+    if (!profile_name || profile_name[0] == '\0') {
+        rc = ERROR_STATE_PARSE_FAILED;
+        goto cleanup;
+    }
 
-    if (!state->profile_name || state->profile_name[0] == '\0') {
+    state->profile_name = strdup(profile_name);
+    if (!state->profile_name) {
         rc = ERROR_STATE_PARSE_FAILED;
         goto cleanup;
     }
@@ -266,9 +271,16 @@ int state_load(applied_state_t *state, const char *state_dir) {
     const char *hash = json_get_string(root, "hash");
     if (hash) {
         state->hash = strdup(hash);
+        if (!state->hash) {
+            rc = ERROR_STATE_PARSE_FAILED;
+            goto cleanup;
+        }
     }
-    
+
 cleanup:
+    if (rc != ERROR_NONE) {
+        state_applied_free(state);
+    }
     cJSON_Delete(root);
 
     return rc;
@@ -319,8 +331,9 @@ int state_save(profile_state_t *profile_state, const char *profile_name, bool is
 }
 
 int state_compare(profile_state_t *active_state, applied_state_t *applied_state, char active_hash[65], const char *state_dir) {
-    if (!active_state || !state_dir) {
-        LOG_ERROR("Invalid parameters active_state=%p, applied_state=%p, state_dir=%p", (void*)active_state, (void*)applied_state, (void*)state_dir);
+    if (!active_state || !applied_state || !active_hash || !state_dir) {
+        LOG_ERROR("Invalid parameters active_state=%p, applied_state=%p, active_hash=%p, state_dir=%p",
+                  (void*)active_state, (void*)applied_state, (void*)active_hash, (void*)state_dir);
         return ERROR_CONFIG_INVALID;
     }
 
@@ -332,6 +345,11 @@ int state_compare(profile_state_t *active_state, applied_state_t *applied_state,
 
     if (applied_state->apply_method == UNIFI_APPLY_LEGACY) {
         rc = ERROR_STATE_VALIDATION_UNAVAILABLE;
+        goto out;
+    }
+
+    if (!applied_state->hash || applied_state->hash[0] == '\0') {
+        rc = ERROR_STATE_HASH_MISSING;
         goto out;
     }
 

@@ -1193,6 +1193,61 @@ void test_command_apply_custom_rejects_symlink_profile_json_and_assets(void) {
     cJSON_Delete(err);
 }
 
+void test_command_malformed_ipc_response_and_corrupted_state_recovery(void) {
+    /* 1. Establish valid persisted state via Christmas preset */
+    command_set_preset(&g_ctx, "Christmas", 9);
+    TEST_ASSERT_EQUAL_STRING("Christmas", mock_mqtt_find_last_publish("/last_applied_profile")->payload);
+
+    /* 2. Apply with malformed IPC response (missing "file" in customAnimations) -> ERROR_STATE_PARSE_FAILED, preserves prior state */
+    mock_mqtt_reset();
+    g_ipc_apply_lcm = "{\"response\":{\"payload\":{\"customAnimations\":[{\"guiId\":\"WELCOME\"}]}}}";
+    command_apply_custom(&g_ctx, "my_custom", 9);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    cJSON *err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    applied_state_t st = {0};
+    TEST_ASSERT_EQUAL_INT(ERROR_NONE, state_load(&st, g_state_dir));
+    TEST_ASSERT_EQUAL_STRING("Christmas", st.profile_name);
+    state_applied_free(&st);
+
+    /* 3. Validate with malformed IPC sound response (missing "soundStateName") -> ERROR_STATE_PARSE_FAILED + "unknown" */
+    mock_mqtt_reset();
+    g_ipc_val_snd = "[{\"file\":\"ring.ogg\"}]";
+    command_validate_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("unknown", mock_mqtt_find_last_publish("/profile_validation")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+
+    /* Restore valid IPC mock responses */
+    g_ipc_apply_lcm = "{\"response\":{\"payload\":{\"customAnimations\":[{\"guiId\":\"WELCOME\",\"file\":\"anim.png\",\"count\":10,\"durationMs\":1000,\"enable\":true,\"loop\":true}]}}}";
+    g_ipc_val_snd = "[{\"soundStateName\":\"RING_BUTTON_PRESSED\",\"file\":\"ring.ogg\",\"repeatTimes\":1,\"volume\":85,\"enable\":true}]";
+
+    /* 4. Corrupted persisted last_applied.json missing "hash" -> validate returns "unknown" cleanly */
+    char state_path[PATH_MAX];
+    snprintf(state_path, sizeof(state_path), "%s/last_applied.json", g_state_dir);
+    TEST_ASSERT_TRUE(test_write_text(state_path, "{\"profileName\":\"Christmas\",\"applyMethod\":\"ipc\"}"));
+    mock_mqtt_reset();
+    command_validate_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("unknown", mock_mqtt_find_last_publish("/profile_validation")->payload);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+
+    /* 5. Corrupted persisted last_applied.json missing "profileName" -> reapply returns ERROR_STATE_PARSE_FAILED cleanly */
+    TEST_ASSERT_TRUE(test_write_text(state_path, "{}"));
+    mock_mqtt_reset();
+    command_reapply_last_profile(&g_ctx, "PRESS", 5);
+    TEST_ASSERT_EQUAL_STRING("idle", mock_mqtt_find_last_publish("/status")->payload);
+    err = cJSON_Parse(mock_mqtt_find_last_publish("/last_error")->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_STATE_PARSE_FAILED, cJSON_GetObjectItem(err, "code")->valueint);
+    cJSON_Delete(err);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -1229,6 +1284,9 @@ int main(void) {
     RUN_TEST(test_command_apply_custom_honors_profiles_dir_regardless_of_cwd);
     RUN_TEST(test_command_apply_custom_rejects_traversal_nul_and_symlinks);
     RUN_TEST(test_command_apply_custom_rejects_symlink_profile_json_and_assets);
+
+    /* Malformed IPC JSON and corrupted state recovery tests */
+    RUN_TEST(test_command_malformed_ipc_response_and_corrupted_state_recovery);
 
     return UNITY_END();
 }
