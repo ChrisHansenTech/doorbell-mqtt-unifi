@@ -215,7 +215,7 @@ If a mismatch occurs, it usually indicates that the doorbell configuration chang
 When a profile is successfully applied, the service saves a snapshot of the applied configuration to:
 
 ```
-/config/last_applied.json
+/config/state/last_applied.json
 ```
 
 Example:

@@ -28,12 +28,12 @@ Environment variables override JSON values for supported settings. Configuration
   "ssh": {
     "host": "",
     "port": 22,
-    "user": "ubnt",
+    "username": "ubnt",
     "password_env": "UNIFI_PROTECT_RECOVERY_CODE"
   },
   "unifi": {
     "apply_method": "ipc"
-  }
+  },
   "presets": [
     { "name": "Christmas", "directory": "christmas" },
     { "name": "New Years", "directory": "new_years" },
@@ -141,7 +141,7 @@ Example:
 
 ### mqtt.certfile
 
-Env: `MQTT_CERTFILE`  
+Env: `MQTT_CERT_FILE`  
 Default: empty
 
 Path to the client certificate file (mutual TLS / mTLS), if your broker requires client certs.
@@ -152,7 +152,7 @@ Example:
 
 ### mqtt.keyfile
 
-Env: `MQTT_KEYFILE`  
+Env: `MQTT_KEY_FILE`  
 Default: empty
 
 Path to the client private key file for mutual TLS / mTLS.
@@ -186,7 +186,7 @@ Base prefix used for all MQTT topics published by the service.
 Example topic structure:
 
 ```
-<prefix>/doorbell-mqtt-unifi/<instance>/...
+<prefix>/doorbell-mqtt/<instance>/...
 ```
 
 Most users do not need to change this.
@@ -257,7 +257,7 @@ SSH port of the doorbell.
 
 ### ssh.username
 
-Env: `SSH_USER`  
+Env: `SSH_USERNAME`  
 Default: `ubnt`
 
 SSH username.
@@ -281,7 +281,7 @@ These settings control how changes are applied to the doorbell.
 
 ### unifi.apply_method
 
-Env: `UNIF_APPLY_METHOD`  
+Env: `UNIFI_APPLY_METHOD`  
 Default: `legacy` (when upgrading from versions prior to v0.2.0)  
 Default: `IPC` (new installs of v0.2.0 and later)
 
@@ -292,7 +292,7 @@ Behavior by version:
 - If upgrading from a version prior to **v0.2.0** and the `unifi` section does not exist in `config.json`, 
   the service defaults to `legacy` to avoid changing existing behavior.
 - For new installations of **v0.2.0+**, the default is `IPC`.
-- The method can always be overridden using the `UNIF_APPLY_METHOD` environment variable.    
+- The method can always be overridden using the `UNIFI_APPLY_METHOD` environment variable.    
 
 #### legacy
 
