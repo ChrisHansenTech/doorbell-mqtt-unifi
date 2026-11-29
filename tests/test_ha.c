@@ -539,6 +539,29 @@ void test_ha_discovery_large_sfx_payload_over_4096(void) {
     cJSON_Delete(root);
 }
 
+void test_ha_errf_truncates_long_message_with_ellipsis(void) {
+    status_clear_error();
+
+    char big[320];
+    memset(big, 'A', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+
+    HA_ERRF(ERROR_PROFILE_INVALID, "prefix:%s", big);
+
+    const mock_mqtt_publish_t *pub = mock_mqtt_find_last_publish("/last_error");
+    TEST_ASSERT_NOT_NULL(pub);
+    cJSON *err = cJSON_Parse(pub->payload);
+    TEST_ASSERT_NOT_NULL(err);
+    TEST_ASSERT_EQUAL_INT(ERROR_PROFILE_INVALID, cJSON_GetObjectItem(err, "code")->valueint);
+
+    const char *msg = cJSON_GetObjectItem(err, "message")->valuestring;
+    TEST_ASSERT_NOT_NULL(msg);
+    TEST_ASSERT_EQUAL_UINT(255, strlen(msg));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(msg, "prefix:AAAA", 11));
+    TEST_ASSERT_EQUAL_STRING("...", msg + 252);
+    cJSON_Delete(err);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -551,6 +574,7 @@ int main(void) {
     RUN_TEST(test_ha_discovery_virtual_default_preset_option_placement_and_visibility);
     RUN_TEST(test_ha_discovery_large_payload_over_1024_and_overflow_detection);
     RUN_TEST(test_ha_discovery_large_sfx_payload_over_4096);
+    RUN_TEST(test_ha_errf_truncates_long_message_with_ellipsis);
 
     return UNITY_END();
 }

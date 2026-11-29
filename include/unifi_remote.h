@@ -1,4 +1,4 @@
-#pragma  once
+#pragma once
 
 #include "errors.h"
 #include "ssh.h"
@@ -6,18 +6,6 @@
 #include "unifi_profile.h"
 #include "unifi_profile_resolver.h"
 #include <stdbool.h>
-
-/**
- * @brief Downloads the current configuration from the device, including the ubnt_lcm_gui.conf 
- *        and ubnt_sounds_leds.conf files, and loads them into a unifi_profile_t structure. 
- * 
- * @param session 
- * @param tmp_dir 
- * @param out 
- * @return true 
- * @return false 
- */
-bool unifi_conf_download_and_load(ssh_session_t *session, const char *tmp_dir, unifi_profile_t *out);
 
 /**
  * @brief Downloads the current configuration from the device including the assets.
@@ -55,13 +43,12 @@ error_return_t unifi_profile_upload_and_apply_ex(ssh_session_t *session, const c
 error_return_t unifi_profile_upload_and_apply_effective(ssh_session_t *session, const unifi_effective_profile_t *effective, unifi_apply_method_t method, unifi_ipc_raw_t *applied_state);
 
 /**
- * @brief Uploads the given SFX file to the device and plays it at the specified volume.
- * 
- * @param session 
- * @param sfx_file_path 
- * @param sfx_name 
- * @param volume 
- * @return error_return_t 
+ * @brief Uploads the given SFX preset audio file to the device and plays it at the configured volume.
+ *
+ * @param session Active SSH session to the UniFi doorbell.
+ * @param sfx SFX preset item describing the audio file and volume.
+ * @param sounds_dir Local directory containing SFX audio files.
+ * @return error_return_t
  */
 error_return_t unifi_sfx_upload_and_play(ssh_session_t *session, const config_sfx_preset_item_t *sfx, const char *sounds_dir);
 

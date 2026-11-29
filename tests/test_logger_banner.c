@@ -100,6 +100,25 @@ void test_log_fatal_and_unknown_level_formatting(void) {
     free(out);
 }
 
+void test_log_fatal_macro_respects_fatal_threshold(void) {
+    char cap[PATH_MAX];
+    snprintf(cap, sizeof(cap), "%s/fatal_macro.txt", g_tmp_dir);
+
+    int saved = redirect_stderr_start(cap);
+    log_set_level(LOG_LEVEL_FATAL);
+    LOG_ERROR("hidden_error_msg");
+    LOG_FATAL("fatal_macro_msg");
+    redirect_stderr_end(saved);
+
+    char *out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap, &out, NULL));
+    TEST_ASSERT_NULL(strstr(out, "hidden_error_msg"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "[FATAL]"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "test_logger_banner.c:"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fatal_macro_msg"));
+    free(out);
+}
+
 void test_print_banner_outputs_version(void) {
     char cap[PATH_MAX];
     snprintf(cap, sizeof(cap), "%s/banner.txt", g_tmp_dir);
@@ -121,6 +140,7 @@ int main(void) {
 
     RUN_TEST(test_log_init_levels_and_env);
     RUN_TEST(test_log_fatal_and_unknown_level_formatting);
+    RUN_TEST(test_log_fatal_macro_respects_fatal_threshold);
     RUN_TEST(test_print_banner_outputs_version);
 
     return UNITY_END();

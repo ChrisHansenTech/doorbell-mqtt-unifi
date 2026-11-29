@@ -1,12 +1,42 @@
-#include "third_party/unity/unity.h"
-#include "errors.h"
+#define _POSIX_C_SOURCE 200809L
 
+#include "third_party/unity/unity.h"
+#include "support/test_helpers.h"
+#include "errors_log.h"
+#include "utils.h"
+
+#include <fcntl.h>
+#include <linux/limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+static char g_tmp_dir[128];
+
+static int redirect_stderr_start(const char *capture_path) {
+    fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    int fd = open(capture_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    TEST_ASSERT_TRUE(fd >= 0);
+    TEST_ASSERT_TRUE(dup2(fd, STDERR_FILENO) >= 0);
+    close(fd);
+    return saved;
+}
+
+static void redirect_stderr_end(int saved_fd) {
+    fflush(stderr);
+    TEST_ASSERT_TRUE(dup2(saved_fd, STDERR_FILENO) >= 0);
+    close(saved_fd);
+}
 
 void setUp(void) {
+    log_set_level(LOG_LEVEL_INFO);
+    TEST_ASSERT_TRUE(test_make_temp_dir(g_tmp_dir, sizeof(g_tmp_dir)));
 }
 
 void tearDown(void) {
+    test_remove_dir_recursive(g_tmp_dir);
 }
 
 void test_error_code_lookup_known_codes(void) {
@@ -89,6 +119,24 @@ void test_error_wrap(void) {
     TEST_ASSERT_EQUAL_UINT(sizeof(trunc.message) - 1, strlen(trunc.message));
 }
 
+void test_errors_log_macros(void) {
+    char cap[PATH_MAX];
+    snprintf(cap, sizeof(cap), "%s/errors_log.txt", g_tmp_dir);
+
+    int saved = redirect_stderr_start(cap);
+    LOG_ERR_DEFAULT(ERROR_CONFIG_INVALID);
+    LOG_ERR(ERROR_FILE_NOT_FOUND, "detail=%s", "missing.png");
+    LOG_WARN_CODE(ERROR_SSH_CONNECTION_TIMEOUT, "after=%ds", 10);
+    redirect_stderr_end(saved);
+
+    char *out = NULL;
+    TEST_ASSERT_TRUE(utils_read_file(cap, &out, NULL));
+    TEST_ASSERT_NOT_NULL(strstr(out, "code=1002 name=ERROR_CONFIG_INVALID msg=Configuration is invalid"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "code=1205 name=ERROR_FILE_NOT_FOUND detail=missing.png"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "code=3003 name=ERROR_SSH_CONNECTION_TIMEOUT after=10s"));
+    free(out);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -97,6 +145,7 @@ int main(void) {
     RUN_TEST(test_error_create_and_none);
     RUN_TEST(test_error_createf_and_truncation);
     RUN_TEST(test_error_wrap);
+    RUN_TEST(test_errors_log_macros);
 
     return UNITY_END();
 }

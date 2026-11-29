@@ -64,12 +64,12 @@ static void unifi_cleanup_workdirs(ssh_session_t *session, unifi_workdir_t *wd) 
     }
 
     if (!ssh_cmd_reset_dir(ssh_cmd, sizeof(ssh_cmd), wd->remote_temp_path)) {
-        LOG_WARN("Failed to delete reset'%s'", wd->remote_temp_path);
+        LOG_WARN("Failed to reset '%s'", wd->remote_temp_path);
         return;
     }
     
     if (!ssh_exec_command(session, ssh_cmd, NULL, NULL, NULL, NULL, NULL)) {
-        LOG_WARN("Failed to delete reset'%s'", wd->remote_temp_path);
+        LOG_WARN("Failed to reset '%s'", wd->remote_temp_path);
     }
 }
 
@@ -457,7 +457,7 @@ static int unifi_ipc_stage_artifacts(ssh_session_t *session, const unifi_profile
     }
 
     if (!utils_build_path(ipc_msg_path, sizeof(ipc_msg_path), wd->local_temp_dir, "sounds_ipc_msg.json")) {
-        LOG_ERROR("Failed to build path '%s/lcm_ipc_msg.json'", wd->local_temp_dir);
+        LOG_ERROR("Failed to build path '%s/sounds_ipc_msg.json'", wd->local_temp_dir);
         rc = ERROR_PROFILE_UPLOAD_FAILED;
         goto out;
     }
@@ -703,8 +703,8 @@ static error_return_t unifi_play_sfx(ssh_session_t *session, const char *sfx_fil
     char ssh_cmd[8192];
 
     if (!utils_build_path(sfx_path, sizeof(sfx_path), wd->remote_temp_path, sfx_file)) {
-        LOG_ERROR("Failed to build path '%s/lcm_ipc_msg.json'", wd->local_temp_dir);
-        err = error_create(ERROR_PATH_TOO_LONG, "Error building path for IPC message");
+        LOG_ERROR("Failed to build path '%s/%s'", wd->remote_temp_path, sfx_file);
+        err = error_create(ERROR_PATH_TOO_LONG, "Error building remote SFX path");
         goto out;
     }
 

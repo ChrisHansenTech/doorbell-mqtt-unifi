@@ -48,7 +48,7 @@ bool unifi_profile_read_from_lcm_gui_conf(const char *path, unifi_profile_t *out
     cJSON *root = cJSON_ParseWithOpts(file_buffer, &error_ptr, false);
     
     if (!root) {
-        LOG_ERROR("Error reading conf file '%s' at '%s'", path, error_ptr);
+        LOG_ERROR("Error reading conf file '%s' at '%s'", path, error_ptr ? error_ptr : "(unknown error)");
         free(file_buffer);
         return false;
     }
@@ -138,7 +138,7 @@ bool unifi_profile_read_from_sounds_leds_conf(const char *path, unifi_profile_t 
     cJSON *root = cJSON_ParseWithOpts(file_buffer, &error_ptr, false);
     
     if (!root) {
-        LOG_ERROR("Error reading conf file '%s' at '%s'", path, error_ptr);
+        LOG_ERROR("Error reading conf file '%s' at '%s'", path, error_ptr ? error_ptr : "(unknown error)");
         free(file_buffer);
         return false;
     }
@@ -220,7 +220,7 @@ bool unifi_profile_patch_lcm_gui_conf(const char *in_path, const char *out_path,
     cJSON *root = cJSON_ParseWithOpts(file_buffer, &error_ptr, false);
     
     if (!root) {
-        LOG_ERROR("Error reading conf file '%s' at '%s'", in_path, error_ptr ? error_ptr : "(unkown error)");
+        LOG_ERROR("Error reading conf file '%s' at '%s'", in_path, error_ptr ? error_ptr : "(unknown error)");
         free(file_buffer);
         return false;
     }
@@ -295,7 +295,7 @@ bool unifi_profile_patch_sounds_leds_conf(const char *in_path, const char *out_p
     cJSON *root = cJSON_ParseWithOpts(file_buffer, &error_ptr, false);
     
     if (!root) {
-        LOG_ERROR("Error reading conf file '%s' at '%s'", in_path, error_ptr ? error_ptr : "(unkown error)");
+        LOG_ERROR("Error reading conf file '%s' at '%s'", in_path, error_ptr ? error_ptr : "(unknown error)");
         free(file_buffer);
         return false;
     }

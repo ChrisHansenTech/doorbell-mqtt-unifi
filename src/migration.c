@@ -15,7 +15,7 @@ static void migrate_last_applied_state_if_needed(const char *profiles_dir,  cons
     }
 
     if (!utils_build_path(new_path, sizeof(new_path), state_dir, "last_applied.json")) {
-        LOG_ERROR("Failed to create path '%s/%s'", profiles_dir, ".state/last_applied.json");
+        LOG_ERROR("Failed to create path '%s/%s'", state_dir, "last_applied.json");
         return;
     }
 
