@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     const char *remote_temp_path;
@@ -59,17 +60,17 @@ static int unifi_prepare_workdirs(ssh_session_t *session, unifi_workdir_t *wd) {
 static void unifi_cleanup_workdirs(ssh_session_t *session, unifi_workdir_t *wd) {
     char ssh_cmd[8192];
 
-    if (!utils_delete_directory(wd->local_temp_dir)) {
+    if (wd->local_temp_dir[0] != '\0' && !utils_delete_directory(wd->local_temp_dir)) {
         LOG_WARN("Failed to delete '%s'", wd->local_temp_dir);
     }
 
     if (!ssh_cmd_reset_dir(ssh_cmd, sizeof(ssh_cmd), wd->remote_temp_path)) {
-        LOG_WARN("Failed to delete reset'%s'", wd->remote_temp_path);
+        LOG_WARN("Failed to reset '%s'", wd->remote_temp_path);
         return;
     }
     
     if (!ssh_exec_command(session, ssh_cmd, NULL, NULL, NULL, NULL, NULL)) {
-        LOG_WARN("Failed to delete reset'%s'", wd->remote_temp_path);
+        LOG_WARN("Failed to reset '%s'", wd->remote_temp_path);
     }
 }
 
@@ -94,10 +95,26 @@ static int map_apply_step_to_error(const char *step, int rc) {
         return ERROR_PROFILE_APPLY_VERIFY_FAILED;
     }
 
-    if (strcmp(step, "restart") == 0) {
+    if (strncmp(step, "restart", 7) == 0) {
         return ERROR_PROFILE_APPLY_RESTART_FAILED;
     }
 
+    return ERROR_PROFILE_APPLY_FAILED;
+}
+
+static int resolve_apply_exec_error(bool exec_ok, int exit_status, const char *stderr_text, const char *context) {
+    ssh_step_error_t step_error;
+    if (ssh_parse_step_error(stderr_text, &step_error)) {
+        LOG_ERROR("%s failed at step '%s' with return code '%d'", context, step_error.step, step_error.rc);
+        return map_apply_step_to_error(step_error.step, step_error.rc);
+    }
+
+    if (!exec_ok) {
+        LOG_ERROR("%s SSH execution failed", context);
+        return ERROR_SSH_COMMAND_FAILED;
+    }
+
+    LOG_ERROR("%s exited with non-zero status %d", context, exit_status);
     return ERROR_PROFILE_APPLY_FAILED;
 }
 
@@ -133,12 +150,12 @@ static bool unifi_conf_download(ssh_session_t *session, const char *tmp_dir) {
     return true;
 }
 
-static int unifi_check_persistent_storage(ssh_session_t *session) {
+static error_return_t unifi_check_persistent_storage(ssh_session_t *session) {
     if (!session) {
-        return ERROR_SSH_COMMAND_FAILED;
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
+    error_return_t err = error_none();
     int exit_status = -1;
     char *stdout_buf = NULL;
     char *stderr_buf = NULL;
@@ -147,14 +164,12 @@ static int unifi_check_persistent_storage(ssh_session_t *session) {
     char ssh_cmd[8192];
 
     if (!ssh_cmd_storage_guardrail(ssh_cmd, sizeof(ssh_cmd))) {
-        rc = ERROR_SSH_COMMAND_FAILED;
+        err = error_create(ERROR_SSH_COMMAND_FAILED, "Failed to create SSH command");
         goto cleanup;
     }
 
-    bool ok = ssh_exec_command(session, ssh_cmd, &exit_status, &stdout_buf, &stdout_len, &stderr_buf, &stderr_len);
-
-    if (!ok) {
-        rc = ERROR_SSH_COMMAND_FAILED;
+    if (!ssh_exec_command(session, ssh_cmd, &exit_status, &stdout_buf, &stdout_len, &stderr_buf, &stderr_len)) {
+        err = error_create(ERROR_SSH_COMMAND_FAILED, "Failed to execute SSH command");
         goto cleanup;
     }
 
@@ -176,12 +191,12 @@ static int unifi_check_persistent_storage(ssh_session_t *session) {
         }
         case 1: {
             LOG_ERROR("Storage guardrail failed: insufficient persistent storage.");
-            rc = ERROR_REMOTE_DISK_FULL;
+            err = error_create(ERROR_REMOTE_DISK_FULL, "Storage guardrail failed: insufficient persistent storage.");
             break;
         }
         default: {
             LOG_ERROR("Unexpected storage guardrail exit status: %d", exit_status);
-            rc = ERROR_SSH_COMMAND_FAILED;
+            err = error_createf(ERROR_SSH_COMMAND_FAILED, "Unexpected storage guardrail exit status: %d", exit_status);
             break;
         }
     }
@@ -190,7 +205,7 @@ cleanup:
     free(stderr_buf);
     free(stdout_buf);
 
-    return rc;
+    return err;
 }
 
 static int unifi_create_asset_md5_file(const char *asset_file_path, const char *asset_filename, const char *temp_dir, char *out, size_t out_sz) {
@@ -225,102 +240,133 @@ static int unifi_create_asset_md5_file(const char *asset_file_path, const char *
     return ERROR_NONE;
 }
 
-static int unifi_stage_single_asset(ssh_session_t *session, const char* profile_dir
-    , const char *asset_filename, utils_file_class_t cls, const unifi_workdir_t *wd) {
-    if (!session || !profile_dir || !asset_filename || !wd || wd->local_temp_dir[0] == '\0' || !wd->remote_temp_path) {
-        return ERROR_PROFILE_INVALID;
+static error_return_t unifi_stage_single_asset(
+    ssh_session_t *session,
+    const char *asset_dir,
+    const char *asset_filename,
+    utils_file_class_t cls,
+    bool is_default,
+    const unifi_workdir_t *wd
+) {
+    if (!session || !asset_dir || !asset_filename || !wd || wd->local_temp_dir[0] == '\0' || !wd->remote_temp_path) {
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
-    
+    const char *label = is_default
+        ? (cls == UTILS_FILE_CLASS_ANIMATION ? "Default welcome animation" : "Default ring button sound")
+        : "Profile asset";
+
+    error_return_t err;
+
     char asset_file_path[PATH_MAX];
     char md5_file_path[PATH_MAX];
     char remote_path[PATH_MAX];
     char ssh_cmd[8192];
 
-    if (!utils_is_valid_filename(asset_filename, cls)) {
-        rc = ERROR_PROFILE_ASSET_FILE_INVALID;
+    err = utils_is_valid_filename(asset_filename, cls);
+    if (err.error_code != ERROR_NONE) {
         goto out;
     }
 
-    if (!utils_build_path(asset_file_path, sizeof(asset_file_path), profile_dir, asset_filename)) {
-        LOG_ERROR("Error building path for asset '%s/%s'", profile_dir, asset_filename);
-        rc = ERROR_PROFILE_INVALID;
+    if (!utils_build_path(asset_file_path, sizeof(asset_file_path), asset_dir, asset_filename)) {
+        LOG_ERROR("Error building path for %s '%s/%s'", label, asset_dir, asset_filename);
+        err = error_createf(ERROR_PATH_TOO_LONG, "Error building path for %s %s", label, asset_filename);
         goto out;
     }
 
-    if (!utils_file_exists(asset_file_path)) {
-        LOG_ERROR("File '%s' does not exist", asset_file_path);
-        rc = ERROR_PROFILE_INVALID;
+    int asset_fd = -1;
+    utils_contained_status_t asset_status = utils_open_contained_file(asset_dir, asset_filename, &asset_fd);
+    if (asset_status == UTILS_CONTAINED_NOT_FOUND) {
+        LOG_ERROR("%s file '%s' does not exist", label, asset_file_path);
+        err = error_createf(ERROR_FILE_NOT_FOUND, "%s %s does not exist", label, asset_filename);
+        goto out;
+    }
+    if (asset_status != UTILS_CONTAINED_OK) {
+        LOG_ERROR("%s file '%s' failed containment check", label, asset_file_path);
+        err = error_createf(ERROR_FILE_TYPE_INVALID, "%s %s is not a contained regular file", label, asset_filename);
+        goto out;
+    }
+    close(asset_fd);
+
+    err = utils_is_valid_file(asset_file_path, cls);
+    if (err.error_code != ERROR_NONE) {
+        err = error_wrap(err, "%s '%s' validation failed", label, asset_filename);
         goto out;
     }
 
-    if (!utils_is_valid_file(asset_file_path, cls)) {
-        rc = ERROR_PROFILE_ASSET_FILE_INVALID;
+    int result = unifi_create_asset_md5_file(asset_file_path, asset_filename, wd->local_temp_dir, md5_file_path, sizeof(md5_file_path));
+
+    if (result != ERROR_NONE) {
+        err = error_createf(result, "Failed to create MD5 hash for %s %s", label, asset_filename);
         goto out;
     }
-    
-    rc = unifi_create_asset_md5_file(asset_file_path, asset_filename, wd->local_temp_dir, md5_file_path, sizeof(md5_file_path));
-
-    if (rc != ERROR_NONE) {
-        goto out;
-    }
-
 
     if (!utils_build_path(remote_path, sizeof(remote_path), wd->remote_temp_path, cls == UTILS_FILE_CLASS_ANIMATION ? "anim" : "sound")) {
-        rc = ERROR_PROFILE_UPLOAD_FAILED;
+        err = error_createf(ERROR_PATH_TOO_LONG, "Error building path for %s %s", label, asset_filename);
         goto out;
     }
 
     if (!ssh_cmd_mkdir(ssh_cmd, sizeof(ssh_cmd), remote_path)) {
-        rc = ERROR_PROFILE_UPLOAD_FAILED;
+        err = error_create(ERROR_SSH_COMMAND_FAILED, "Failed to create SSH command");
         goto out;
     }
 
-    if (!ssh_exec_command(session, ssh_cmd,NULL, NULL, NULL, NULL, NULL)) {
-        rc = ERROR_PROFILE_UPLOAD_FAILED;
+    if (!ssh_exec_command(session, ssh_cmd, NULL, NULL, NULL, NULL, NULL)) {
+        err = error_create(ERROR_SSH_COMMAND_FAILED, "Failed to execute SSH command");
         goto out;
     }
 
     if (!ssh_scp_upload_file(session, asset_file_path, remote_path, 0644)) {
-        rc = ERROR_PROFILE_UPLOAD_TRANSFER_FAILED;
+        err = error_createf(ERROR_PROFILE_UPLOAD_TRANSFER_FAILED, "Failed to upload %s %s", label, asset_filename);
         goto out;
     }
 
     if (!ssh_scp_upload_file(session, md5_file_path, remote_path, 0644)) {
-        rc = ERROR_PROFILE_UPLOAD_TRANSFER_FAILED;
+        err = error_createf(ERROR_PROFILE_UPLOAD_TRANSFER_FAILED, "Failed to upload MD5 file for %s %s", label, asset_filename);
         goto out;
     }
 
 out:
-
-    return rc;
+    return err;
 }
 
-static int unifi_stage_assets(ssh_session_t *session, const char *profile_dir, const unifi_profile_t *profile, const unifi_workdir_t *wd) {
-    if (!session || !profile_dir || !wd || wd->local_temp_dir[0] == '\0' || !wd->remote_temp_path) {
-        return ERROR_PROFILE_INVALID;
+static error_return_t unifi_stage_effective_assets(ssh_session_t *session, const unifi_effective_profile_t *effective, const unifi_workdir_t *wd) {
+    if (!session || !effective || !wd || wd->local_temp_dir[0] == '\0' || !wd->remote_temp_path) {
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
-    
-    if (profile->welcome.enabled) {
-        rc = unifi_stage_single_asset(session, profile_dir, profile->welcome.file, UTILS_FILE_CLASS_ANIMATION, wd);
-        if (rc != ERROR_NONE) {
+    error_return_t err = error_none();
+
+    if (effective->profile.welcome.enabled) {
+        err = unifi_stage_single_asset(
+            session,
+            effective->welcome_dir,
+            effective->profile.welcome.file,
+            UTILS_FILE_CLASS_ANIMATION,
+            effective->welcome_is_default,
+            wd
+        );
+        if (err.error_code != ERROR_NONE) {
             goto out;
         }
     }
 
-    if (profile->ring_button.enabled) {
-        rc = unifi_stage_single_asset(session, profile_dir, profile->ring_button.file, UTILS_FILE_CLASS_SOUND, wd);
-        if (rc != ERROR_NONE) {
+    if (effective->profile.ring_button.enabled) {
+        err = unifi_stage_single_asset(
+            session,
+            effective->ring_button_dir,
+            effective->profile.ring_button.file,
+            UTILS_FILE_CLASS_SOUND,
+            effective->ring_button_is_default,
+            wd
+        );
+        if (err.error_code != ERROR_NONE) {
             goto out;
         }
     }
 
 out:
-
-    return rc;
+    return err;
 }
 
 static int legacy_stage_artifacts(ssh_session_t *session, const unifi_profile_t *profile, const unifi_workdir_t *wd) {
@@ -420,7 +466,7 @@ static int unifi_ipc_stage_artifacts(ssh_session_t *session, const unifi_profile
     }
 
     if (!utils_build_path(ipc_msg_path, sizeof(ipc_msg_path), wd->local_temp_dir, "sounds_ipc_msg.json")) {
-        LOG_ERROR("Failed to build path '%s/lcm_ipc_msg.json'", wd->local_temp_dir);
+        LOG_ERROR("Failed to build path '%s/sounds_ipc_msg.json'", wd->local_temp_dir);
         rc = ERROR_PROFILE_UPLOAD_FAILED;
         goto out;
     }
@@ -460,7 +506,8 @@ static int legacy_apply(ssh_session_t *session, const unifi_workdir_t *wd) {
     }
 
     int rc = ERROR_NONE;
-    char ssh_cmd[8192];
+    int exit_status = -1;
+    char ssh_cmd[8192] = {0};
     char *out = NULL;
     char *err = NULL;
     size_t out_len = 0;
@@ -471,14 +518,9 @@ static int legacy_apply(ssh_session_t *session, const unifi_workdir_t *wd) {
         goto cleanup;
     }
 
-    if (!ssh_exec_command(session, ssh_cmd, NULL, &out, &out_len, &err, &err_len)) {
-        ssh_step_error_t step_error;
-        if (ssh_parse_step_error(err, &step_error)) {
-            LOG_ERROR("Apply profiles failed at step '%s' with return code '%d'", step_error.step, step_error.rc);
-            rc = map_apply_step_to_error(step_error.step, step_error.rc);
-        }
-        
-        rc = ERROR_PROFILE_APPLY_FAILED;
+    bool exec_ok = ssh_exec_command(session, ssh_cmd, &exit_status, &out, &out_len, &err, &err_len);
+    if (!exec_ok || exit_status != 0) {
+        rc = resolve_apply_exec_error(exec_ok, exit_status, err, "Apply profile");
         goto cleanup;
     }
 
@@ -499,10 +541,15 @@ static int ipc_apply(ssh_session_t *session, const unifi_workdir_t *wd, unifi_ip
         return ERROR_PROFILE_INVALID;
     }
 
+    if (state) {
+        state->lcm_gui_json = NULL;
+        state->sounds_leds_json = NULL;
+    }
+
     int rc = ERROR_NONE;
+    int move_rc = -1;
     
-    
-    char ssh_cmd[8192];
+    char ssh_cmd[8192] = {0};
     char lcm_payload_path[PATH_MAX];
     char sound_payload_path[PATH_MAX];
     
@@ -528,14 +575,9 @@ static int ipc_apply(ssh_session_t *session, const unifi_workdir_t *wd, unifi_ip
         goto cleanup;
     }
     
-    if (!ssh_exec_command(session, ssh_cmd, NULL, &std_out, &std_out_len, &err_out, &err_out_len)) {
-        ssh_step_error_t step_error;
-        if (ssh_parse_step_error(err_out, &step_error)) {
-            LOG_ERROR("Move assets IPC failed at step '%s' with return code '%d'", step_error.step, step_error.rc);
-            rc = map_apply_step_to_error(step_error.step, step_error.rc);
-        }
-        
-        rc = ERROR_PROFILE_APPLY_FAILED;
+    bool move_ok = ssh_exec_command(session, ssh_cmd, &move_rc, &std_out, &std_out_len, &err_out, &err_out_len);
+    if (!move_ok || move_rc != 0) {
+        rc = resolve_apply_exec_error(move_ok, move_rc, err_out, "Move assets IPC");
         goto cleanup;
     }
 
@@ -550,6 +592,12 @@ static int ipc_apply(ssh_session_t *session, const unifi_workdir_t *wd, unifi_ip
     }
 
     if (!ssh_exec_command(session, ssh_cmd, &lcm_rc, &lcm_out, &lcm_out_len, &lcm_err, &lcm_err_len)) {
+        rc = ERROR_SSH_COMMAND_FAILED;
+        goto cleanup;
+    }
+
+    if (lcm_rc != 0) {
+        LOG_ERROR("ubnt_lcm_gui IPC command exited with status %d", lcm_rc);
         rc = ERROR_PROFILE_APPLY_FAILED;
         goto cleanup;
     }
@@ -565,19 +613,22 @@ static int ipc_apply(ssh_session_t *session, const unifi_workdir_t *wd, unifi_ip
     }
 
     if (!ssh_exec_command(session, ssh_cmd, &sound_rc, &sound_out, &sound_out_len, &sound_err, &sound_err_len)) {
+        rc = ERROR_SSH_COMMAND_FAILED;
+        goto cleanup;
+    }
+
+    if (sound_rc != 0) {
+        LOG_ERROR("ubnt_sounds_leds IPC command exited with status %d", sound_rc);
         rc = ERROR_PROFILE_APPLY_FAILED;
         goto cleanup;
     }
 
-    if (lcm_rc != ERROR_NONE || sound_rc != ERROR_NONE) {
-        rc = ERROR_PROFILE_APPLY_FAILED;
+    if (state) {
+        state->lcm_gui_json = lcm_out;
+        lcm_out = NULL;
+        state->sounds_leds_json = sound_out;
+        sound_out = NULL;
     }
-
-    state->lcm_gui_json = lcm_out;
-    lcm_out = NULL;
-    
-    state->sounds_leds_json = sound_out;
-    sound_out = NULL;
     
 cleanup:
     if (std_out) {
@@ -604,11 +655,6 @@ cleanup:
         free(sound_err);
     }
 
-    if (rc != ERROR_NONE) {
-        state->lcm_gui_json = NULL;
-        state->sounds_leds_json = NULL;
-    }
-
     return rc;
 }
 
@@ -626,62 +672,63 @@ static int unifi_apply_method(ssh_session_t *session, const unifi_workdir_t *wd,
     }
 }
 
-static int unifi_stage_sfx(ssh_session_t *session, const char *sfx_file, const char *sound_dir, const unifi_workdir_t *wd) {
+static error_return_t unifi_stage_sfx(ssh_session_t *session, const char *sfx_file, const char *sound_dir, const unifi_workdir_t *wd) {
     if (!session || !sfx_file || !sound_dir || !wd) {
-        return ERROR_SFX_FAILED;
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
+    error_return_t err = error_none();
 
     char local_path[PATH_MAX];
 
     if (!utils_build_path(local_path, sizeof(local_path), sound_dir, sfx_file)) {
         LOG_ERROR("Failed to build path '%s/%s'", sound_dir, sfx_file);
-        rc = ERROR_SFX_UPLOAD_FAILED;
+        err = error_createf(ERROR_PATH_TOO_LONG, "Error building path for asset %s", sfx_file);
         goto out;
     }
 
-    if (!utils_is_valid_file(local_path, UTILS_FILE_CLASS_SOUND)) {
-        rc = ERROR_SFX_FILE_INVALID;
+    err = utils_is_valid_file(local_path, UTILS_FILE_CLASS_SOUND);
+    if (err.error_code != ERROR_NONE) {
+        err = error_wrap(err, "Sound '%s' validation failed", sfx_file);
         goto out;
     }
 
     if (!ssh_scp_upload_file(session, local_path, wd->remote_temp_path, 0644)) {
         LOG_ERROR("Failed to upload '%s'", local_path);
-        rc = ERROR_SFX_UPLOAD_FAILED;
+        err = error_createf(ERROR_PROFILE_UPLOAD_TRANSFER_FAILED, "Failed to upload %s", sfx_file);
     }
 
 out:
-    return rc;
+    return err;
 }
 
-static int unifi_play_sfx(ssh_session_t *session, const char *sfx_file, const int volume, const unifi_workdir_t *wd) {
+static error_return_t unifi_play_sfx(ssh_session_t *session, const char *sfx_file, const int volume, const unifi_workdir_t *wd) {
     if (!session || !sfx_file || !wd) {
-        return ERROR_SFX_PLAY_COMMAND_FAILED;
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
+    error_return_t err = error_none();
     char sfx_path[PATH_MAX];
     char ssh_cmd[8192];
 
     if (!utils_build_path(sfx_path, sizeof(sfx_path), wd->remote_temp_path, sfx_file)) {
-        LOG_ERROR("Failed to build path '%s/lcm_ipc_msg.json'", wd->local_temp_dir);
-        rc = ERROR_SFX_PLAY_COMMAND_FAILED;
+        LOG_ERROR("Failed to build path '%s/%s'", wd->remote_temp_path, sfx_file);
+        err = error_create(ERROR_PATH_TOO_LONG, "Error building remote SFX path");
         goto out;
     }
 
     if (!ssh_cmd_play_sfx(ssh_cmd, sizeof(ssh_cmd), sfx_path, volume)) {
-        rc = ERROR_SFX_PLAY_COMMAND_FAILED;
+        err = error_createf(ERROR_SFX_PLAY_COMMAND_FAILED, "Failed to play %s", sfx_file);
         goto out;
     }
 
     if (!ssh_exec_command(session, ssh_cmd, NULL, NULL, NULL, NULL, NULL)) {
-        rc = ERROR_SFX_PLAY_COMMAND_FAILED;
+        err = error_createf(ERROR_SFX_PLAY_COMMAND_FAILED, "Failed to play %s", sfx_file);
         goto out;
     }
 
 out:
-    return rc;
+    return err;
 }
 
 bool unifi_profile_download_and_load(ssh_session_t *session, const char *tmp_dir, unifi_profile_t *out) {
@@ -741,29 +788,31 @@ bool unifi_profile_download_and_load(ssh_session_t *session, const char *tmp_dir
         }
     }
 
-    if (!utils_build_path(remote_sound_path, sizeof(remote_sound_path), "/etc/persistent/sounds", out->ring_button.file)) {
-        return false;
-    }
+    if (out->ring_button.file[0] != '\0') {
+        if (!utils_build_path(remote_sound_path, sizeof(remote_sound_path), "/etc/persistent/sounds", out->ring_button.file)) {
+            return false;
+        }
 
-    if (!utils_build_path(local_sound_path, sizeof(local_sound_path), tmp_dir, out->ring_button.file)) {
-        return false;
-    }
+        if (!utils_build_path(local_sound_path, sizeof(local_sound_path), tmp_dir, out->ring_button.file)) {
+            return false;
+        }
 
-    if (!ssh_scp_download_file(session, remote_sound_path, local_sound_path)) {
-        return false;
+        if (!ssh_scp_download_file(session, remote_sound_path, local_sound_path)) {
+            return false;
+        }
     }
 
     return true;
 }
 
 
-int unifi_profile_upload_and_apply(ssh_session_t *session, const char *profile_dir, const unifi_profile_t *profile) {
+error_return_t unifi_profile_upload_and_apply(ssh_session_t *session, const char *profile_dir, const unifi_profile_t *profile) {
     if (!session || !profile_dir || !profile) {
         LOG_ERROR("Invalid parameters session=%p, profile_dir=%p, profile=%p", (void*)session, (void*)profile_dir , (void*)profile);
-        return ERROR_PROFILE_INVALID;
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int result = ERROR_NONE;
+    error_return_t result = {0};
 
     result = unifi_profile_upload_and_apply_ex(session, profile_dir, profile, UNIFI_APPLY_IPC, NULL);
 
@@ -771,72 +820,98 @@ int unifi_profile_upload_and_apply(ssh_session_t *session, const char *profile_d
 }
 
 
-int unifi_profile_upload_and_apply_ex(ssh_session_t *session, const char *profile_dir, const unifi_profile_t *profile, unifi_apply_method_t method, unifi_ipc_raw_t *applied_state) {
-    if (!session || !profile_dir || !profile) {
-        LOG_ERROR("Invalid parameters session=%p, profile_dir=%p, profile=%p", (void*)session, (void*)profile_dir , (void*)profile);
-        return ERROR_PROFILE_INVALID;
+error_return_t unifi_profile_upload_and_apply_effective(ssh_session_t *session, const unifi_effective_profile_t *effective, unifi_apply_method_t method, unifi_ipc_raw_t *applied_state) {
+    if (!session || !effective) {
+        LOG_ERROR("Invalid parameters session=%p, effective=%p", (void *)session, (void *)effective);
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
+    error_return_t err = unifi_effective_profile_validate_assets(effective);
+    if (err.error_code != ERROR_NONE) {
+        return err;
+    }
 
+    int rc;
     unifi_workdir_t wd = {0};
-
     wd.remote_temp_path = "/tmp/doorbell-mqtt-unifi/profile";
 
     if ((rc = unifi_prepare_workdirs(session, &wd)) != ERROR_NONE) {
+        err = error_create(rc, "Error creating temp directories");
         goto cleanup;
     }
 
-    if ((rc = unifi_stage_assets(session, profile_dir, profile, &wd)) != ERROR_NONE) {
+    err = unifi_stage_effective_assets(session, effective, &wd);
+    if (err.error_code != ERROR_NONE) {
         goto cleanup;
     }
 
-    if ((rc = unifi_check_persistent_storage(session)) != ERROR_NONE) {
+    err = unifi_check_persistent_storage(session);
+    if (err.error_code != ERROR_NONE) {
         goto cleanup;
     }
 
-    if ((rc = unifi_stage_method_artifacts(session, profile, &wd, method) != ERROR_NONE)) {
+    if ((rc = unifi_stage_method_artifacts(session, &effective->profile, &wd, method)) != ERROR_NONE) {
+        err = error_create(rc, NULL);
         goto cleanup;
     }
 
     if ((rc = unifi_apply_method(session, &wd, method, applied_state)) != ERROR_NONE) {
+        err = error_create(rc, NULL);
         goto cleanup;
     }
 
 cleanup:
     unifi_cleanup_workdirs(session, &wd);
 
-    return rc;
+    return err;
 }
 
-int unifi_sfx_upload_and_play(ssh_session_t *session, const config_sfx_preset_item_t *sfx, const char *sounds_dir) {
-    if (!session || !sfx || !sounds_dir) {
-        LOG_ERROR("Invalid parameters session=%p, sfx=%p, sounds_dir=%p", (void*)session, (void*)sfx, (void*)sounds_dir);
-        return ERROR_CONFIG_INVALID;
+error_return_t unifi_profile_upload_and_apply_ex(ssh_session_t *session, const char *profile_dir, const unifi_profile_t *profile, unifi_apply_method_t method, unifi_ipc_raw_t *applied_state) {
+    if (!session || !profile_dir || !profile) {
+        LOG_ERROR("Invalid parameters session=%p, profile_dir=%p, profile=%p", (void *)session, (void *)profile_dir, (void *)profile);
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
     }
 
-    int rc = ERROR_NONE;
+    unifi_effective_profile_t effective = {0};
+    if (!unifi_profile_resolve_effective(profile, profile_dir, NULL, &effective)) {
+        return error_create(ERROR_PATH_TOO_LONG, "Profile directory path exceeds maximum length");
+    }
+
+    return unifi_profile_upload_and_apply_effective(session, &effective, method, applied_state);
+}
+
+error_return_t unifi_sfx_upload_and_play(ssh_session_t *session, const config_sfx_preset_item_t *sfx, const char *sounds_dir) {
+    if (!session || !sfx || !sounds_dir) {
+        LOG_ERROR("Invalid parameters session=%p, sfx=%p, sounds_dir=%p", (void*)session, (void*)sfx, (void*)sounds_dir);
+        return error_create(ERROR_INVALID_PARAMETERS, "Invalid parameters");
+    }
+
+    error_return_t err = error_none();
+    int rc;
 
     unifi_workdir_t wd = {0};
 
     wd.remote_temp_path = "/tmp/doorbell-mqtt-unifi/sfx";
 
     if ((rc = unifi_prepare_workdirs(session, &wd)) != ERROR_NONE) {
+        err = error_create(rc, "Error creating temp directories");
         goto cleanup;
     }
 
-    if ((rc = unifi_stage_sfx(session, sfx->file, sounds_dir, &wd)) != ERROR_NONE) {
+    err = unifi_stage_sfx(session, sfx->file, sounds_dir, &wd);
+    if (err.error_code != ERROR_NONE) {
         goto cleanup;
     } 
 
-    if ((rc = unifi_play_sfx(session, sfx->file, sfx->volume,  &wd))) {
+    err = unifi_play_sfx(session, sfx->file, sfx->volume, &wd);
+    if (err.error_code != ERROR_NONE) {
         goto cleanup;
     }
 
 cleanup:
     unifi_cleanup_workdirs(session, &wd);
 
-    return rc;
+    return err;
 }
 
 int unifi_fetch_state(ssh_session_t *session, unifi_ipc_raw_t *out_state) {
@@ -883,6 +958,7 @@ int unifi_fetch_state(ssh_session_t *session, unifi_ipc_raw_t *out_state) {
 
     if (lcm_rc != ERROR_NONE || sound_rc != ERROR_NONE) {
         rc = ERROR_PROFILE_APPLY_FAILED;
+        goto cleanup;
     }
 
     out_state->lcm_gui_json = lcm_out;

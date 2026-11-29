@@ -29,6 +29,7 @@ Designed for reliability, speed, and clean Home Assistant integration.
 ## Why Use It?
 
 - Apply animation & sound changes in under 2 seconds (IPC mode)
+- Optional global default assets with automatic profile fallback and a virtual `Default` Home Assistant preset
 - Ad-hoc doorbell SFX
 - Native Home Assistant MQTT Discovery integration
 - Clean multi-doorbell support (one container per device)
@@ -89,7 +90,7 @@ If upgrading from a version prior to v0.2.0 and the `unifi` section does not exi
 You can override the method at any time:
 
 ```
-UNIF_APPLY_METHOD=IPC
+UNIFI_APPLY_METHOD=IPC
 ```
 
 ## Multi‑Doorbell Support
@@ -171,7 +172,7 @@ When a profile is applied, the service:
 4.  Saves the result to:
 
 ```sh
-/config/last_applied.json
+/config/state/last_applied.json
 ```
 
 Example:

@@ -24,5 +24,5 @@ void log_log_impl(log_level_t level, const char *file, int line, const char *fun
 
 #define LOG_ERROR(...) log_log(LOG_LEVEL_ERROR, __FILE__, __LINE__, __func__, __VA_ARGS__)
 
-#define LOG_FATAL(...) log_log(LOG_LEVEL_ERROR, __FILE__, __LINE__, __func__, __VA_ARGS__)
+#define LOG_FATAL(...) log_log(LOG_LEVEL_FATAL, __FILE__, __LINE__, __func__, __VA_ARGS__)
 

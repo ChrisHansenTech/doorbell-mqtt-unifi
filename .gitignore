@@ -1,11 +1,20 @@
 # ---- Build artifacts ----
 /bin/
+/bin-cov/
+/bin-san/
 /build/
+/build-cov/
+/build-san/
+/coverage/
+*.gcda
+*.gcno
+*.gcov
+lcov.info
 /temp/
 /tmp/
 /profiles/.state/
 /profiles/downloads/
-/profiles/partial-downloads/
+/profiles/partial/
 /profiles/tmp/
 /sounds/
 /state/
@@ -22,9 +31,11 @@
 *.log
 
 # ---- VS Code ----
-.vscode/
+.vscode/*
 *.code-workspace
+!.vscode/extensions.json
 !.vscode/launch.json
+!.vscode/settings.json
 !.vscode/tasks.json
 
 # ---- OS cruft ----

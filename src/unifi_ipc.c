@@ -1,4 +1,5 @@
 #include "unifi_ipc.h"
+#include "state.h"
 #include "state_types.h"
 #include "unifi_profile.h"
 
@@ -10,21 +11,41 @@
 #include <string.h>
 
 static bool parse_custom_animations(cJSON *arr, profile_state_t *state) {
-    if (!cJSON_IsArray(arr)) {
+    if (!arr || !state || !cJSON_IsArray(arr)) {
         return false;
     }
 
-    size_t count = cJSON_GetArraySize(arr);
+    int raw_count = cJSON_GetArraySize(arr);
+    if (raw_count < 0) {
+        return false;
+    }
 
-    state->custom_animation_count = count;
+    size_t count = (size_t)raw_count;
+    if (count == 0) {
+        state->custom_animation_count = 0;
+        state->custom_animations = NULL;
+        return true;
+    }
+
     state->custom_animations = calloc(count, sizeof(profile_animation_t));
-
     if (!state->custom_animations) {
+        state->custom_animation_count = 0;
         return false;
     }
+    state->custom_animation_count = count;
 
     for (size_t i = 0; i < count; i++) {
-        cJSON *item = cJSON_GetArrayItem(arr, i);
+        cJSON *item = cJSON_GetArrayItem(arr, (int)i);
+        if (!item || !cJSON_IsObject(item)) {
+            return false;
+        }
+
+        const char *file = json_get_string(item, "file");
+        const char *gui_id = json_get_string(item, "guiId");
+        if (!file || !gui_id) {
+            return false;
+        }
+
         profile_animation_t *anim = &state->custom_animations[i];
 
         if (!json_get_int(item, "count", &anim->count)) {
@@ -43,29 +64,52 @@ static bool parse_custom_animations(cJSON *arr, profile_state_t *state) {
             anim->loop = false;
         }
 
-        anim->file = strdup(json_get_string(item, "file"));
-        anim->gui_id = strdup(json_get_string(item, "guiId"));
+        anim->file = strdup(file);
+        anim->gui_id = strdup(gui_id);
+        if (!anim->file || !anim->gui_id) {
+            return false;
+        }
     }
 
     return true;
 }
 
 static bool parse_custom_sounds(cJSON *arr, profile_state_t *state) {
-    if (!cJSON_IsArray(arr)) {
+    if (!arr || !state || !cJSON_IsArray(arr)) {
         return false;
     }
 
-    size_t count = cJSON_GetArraySize(arr);
+    int raw_count = cJSON_GetArraySize(arr);
+    if (raw_count < 0) {
+        return false;
+    }
 
-    state->custom_sound_count = count;
+    size_t count = (size_t)raw_count;
+    if (count == 0) {
+        state->custom_sound_count = 0;
+        state->custom_sounds = NULL;
+        return true;
+    }
+
     state->custom_sounds = calloc(count, sizeof(profile_sound_t));
-
     if (!state->custom_sounds) {
+        state->custom_sound_count = 0;
         return false;
     }
+    state->custom_sound_count = count;
 
     for (size_t i = 0; i < count; i++) {
-        cJSON *item = cJSON_GetArrayItem(arr, i);
+        cJSON *item = cJSON_GetArrayItem(arr, (int)i);
+        if (!item || !cJSON_IsObject(item)) {
+            return false;
+        }
+
+        const char *file = json_get_string(item, "file");
+        const char *sound_state_name = json_get_string(item, "soundStateName");
+        if (!file || !sound_state_name) {
+            return false;
+        }
+
         profile_sound_t *sound = &state->custom_sounds[i];
 
         if (!json_get_int(item, "volume", &sound->volume)) {
@@ -80,8 +124,11 @@ static bool parse_custom_sounds(cJSON *arr, profile_state_t *state) {
             sound->enable = false;
         }
 
-        sound->file = strdup(json_get_string(item, "file"));
-        sound->sound_state_name = strdup(json_get_string(item, "soundStateName"));
+        sound->file = strdup(file);
+        sound->sound_state_name = strdup(sound_state_name);
+        if (!sound->file || !sound->sound_state_name) {
+            return false;
+        }
     }
 
     return true;
@@ -178,12 +225,18 @@ cleanup:
 }
 
 bool unifi_ipc_parse_apply_response(unifi_ipc_raw_t *ipc_state, profile_state_t *out_state) {
+    if (!ipc_state || !out_state || !ipc_state->lcm_gui_json || !ipc_state->sounds_leds_json) {
+        return false;
+    }
+
+    memset(out_state, 0, sizeof(*out_state));
+
     bool ok = false;
     cJSON *lcm_root = NULL;
     cJSON *sound_root = NULL;
 
     lcm_root = cJSON_Parse(ipc_state->lcm_gui_json);
-    if (!lcm_root) {
+    if (!lcm_root || !cJSON_IsObject(lcm_root)) {
         goto cleanup;
     }
 
@@ -196,7 +249,7 @@ bool unifi_ipc_parse_apply_response(unifi_ipc_raw_t *ipc_state, profile_state_t 
     }
 
     sound_root = cJSON_Parse(ipc_state->sounds_leds_json);
-    if (!sound_root) {
+    if (!sound_root || !cJSON_IsObject(sound_root)) {
         goto cleanup;
     }
 
@@ -211,19 +264,28 @@ bool unifi_ipc_parse_apply_response(unifi_ipc_raw_t *ipc_state, profile_state_t 
     ok = true;
 
 cleanup:
+    if (!ok) {
+        state_free_profile_state(out_state);
+    }
+
     if (lcm_root) {
         cJSON_Delete(lcm_root);
     }
-    
+
     if (sound_root) {
         cJSON_Delete(sound_root);
     }
 
     return ok;
-
 }
 
 bool unifi_ipc_parse_validate_response(unifi_ipc_raw_t *ipc_state, profile_state_t *out_state) {
+    if (!ipc_state || !out_state || !ipc_state->lcm_gui_json || !ipc_state->sounds_leds_json) {
+        return false;
+    }
+
+    memset(out_state, 0, sizeof(*out_state));
+
     bool ok = false;
     cJSON *lcm_root = NULL;
     cJSON *sound_root = NULL;
@@ -249,11 +311,16 @@ bool unifi_ipc_parse_validate_response(unifi_ipc_raw_t *ipc_state, profile_state
     }
 
     ok = true;
+
 cleanup:
+    if (!ok) {
+        state_free_profile_state(out_state);
+    }
+
     if (lcm_root) {
         cJSON_Delete(lcm_root);
     }
-    
+
     if (sound_root) {
         cJSON_Delete(sound_root);
     }

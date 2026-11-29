@@ -3,6 +3,8 @@
 #include "errors.h"
 #include "logger.h"
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 
 /**
  * @brief Set the current status state.
@@ -124,7 +126,7 @@ void status_set_availability(bool available);
     do { \
         char _msg[256]; \
         int _n = snprintf(_msg, sizeof(_msg), (fmt), ##__VA_ARGS__); \
-        if (_n < 0 || (size_t)_n >= sizeof(_msg)) { \
+        if (_n < 0) { \
             snprintf(_msg, sizeof(_msg), "Failed to format error message"); \
         } else if ((size_t)_n >= sizeof(_msg)) { \
             strcpy(_msg + sizeof(_msg) - 4, "..."); \

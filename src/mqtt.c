@@ -16,9 +16,11 @@
 #define TIMEOUT 10000L
 #define RECONNECT_DELAY 5
 
-static MQTTClient client;
-static config_mqtt_t g_mqtt_cfg; 
+static MQTTClient client = NULL;
+static config_mqtt_t g_mqtt_cfg;
 static bool connected = false;
+static bool has_connected_once = false;
+static time_t last_attempt = 0;
 static mqtt_on_connect_fn g_on_connect = NULL;
 static mqtt_on_disconnect_fn g_on_disconnect = NULL;
 static void *g_cb_user = NULL;
@@ -90,19 +92,20 @@ static int mqtt_connect_internal(bool reconnect) {
 
     int rc = MQTTClient_connect(client, &conn_opts);
     if (rc != MQTTCLIENT_SUCCESS) {
-        LOG_ERROR(reconnect 
-                ? "[ERROR] MQTT reconnect failed rc=%d to %s"
-                : "[ERROR] MQTT connect failed rc=%d to %s", 
+        LOG_ERROR(reconnect
+                ? "MQTT reconnect failed rc=%d to %s"
+                : "MQTT connect failed rc=%d to %s",
             rc, g_mqtt_cfg.address);
         return rc;
     }
 
     LOG_INFO(reconnect
             ? "Reconnected: %s (client_id=%s)"
-            : "Connected: %s (client_id=%s)", 
+            : "Connected: %s (client_id=%s)",
             g_mqtt_cfg.address, g_mqtt_cfg.client_id);
 
     connected = true;
+    has_connected_once = true;
 
     if (g_on_connect) {
         g_on_connect(reconnect, g_cb_user);
@@ -135,24 +138,25 @@ bool mqtt_set_last_will(const char *topic, const char *payload, int qos, int ret
 }
 
 bool mqtt_init(const config_mqtt_t *cfg_mqtt_in) {
-    if (!cfg_mqtt_in) return -1;
-    g_mqtt_cfg = *cfg_mqtt_in;  
+    if (!cfg_mqtt_in) {
+        LOG_ERROR("MQTT configuration is NULL");
+        return false;
+    }
+
+    g_mqtt_cfg = *cfg_mqtt_in;
+    connected = false;
+    has_connected_once = false;
+    last_attempt = 0;
 
     int rc = MQTTClient_create(&client, g_mqtt_cfg.address, g_mqtt_cfg.client_id,
                                MQTTCLIENT_PERSISTENCE_NONE, NULL);
     if (rc != MQTTCLIENT_SUCCESS) {
+        client = NULL;
         LOG_ERROR("MQTTClient_create rc=%d", rc);
         return false;
     }
 
     MQTTClient_setCallbacks(client, NULL, conn_lost, msg_arrived, delivered);
-
-    //rc = mqtt_connect_internal(false);
-
-    //if (rc != MQTTCLIENT_SUCCESS) {
-    //    MQTTClient_destroy(&client);
-    //    return false;
-    //}
 
     return true;
 }
@@ -199,13 +203,13 @@ void mqtt_publish(const char *topic, const char *payload, int qos, int retained)
 
 
 void mqtt_loop(int timeout_ms) {
-    static time_t last_attempt = 0;
     time_t now = time(NULL);
 
     if (!connected) {
         if (now - last_attempt >= RECONNECT_DELAY) {
             last_attempt = now;
-            mqtt_connect_internal(true);
+            bool is_reconnect = has_connected_once;
+            mqtt_connect_internal(is_reconnect);
         }
     }
 
@@ -217,11 +221,18 @@ void mqtt_loop(int timeout_ms) {
 }
 
 void mqtt_disconnect(void) {
+    connected = false;
+    has_connected_once = false;
+    last_attempt = 0;
+
     if (g_on_disconnect) {
         g_on_disconnect(g_cb_user);
     }
 
-    MQTTClient_disconnect(client, (int)TIMEOUT);
-    MQTTClient_destroy(&client);
+    if (client != NULL) {
+        MQTTClient_disconnect(client, (int)TIMEOUT);
+        MQTTClient_destroy(&client);
+        client = NULL;
+    }
 }
 

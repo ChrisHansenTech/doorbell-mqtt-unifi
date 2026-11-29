@@ -44,11 +44,17 @@ static bool inq_push_locked(const char *topic, int topicLen, const void *payload
     tcopy[tlen] = '\0';
 
     char *pcopy = (char*)malloc(payloadLen + 1);
-    if(!pcopy) return false;
+    if (!pcopy) {
+        free(tcopy);
+        return false;
+    }
     memcpy(pcopy, payload, payloadLen);
     pcopy[payloadLen] = '\0';
 
-    inq.buf[inq.tail] = (struct InMsg){ tcopy, tlen, pcopy, payloadLen };
+    inq.buf[inq.tail].topic = tcopy;
+    inq.buf[inq.tail].topic_len = tlen;
+    inq.buf[inq.tail].payload = pcopy;
+    inq.buf[inq.tail].payload_len = payloadLen;
     inq.tail = next;
     pthread_cond_signal(&inq.cv);
 
@@ -121,7 +127,7 @@ static void mqtt_routes_dispatch(const mqtt_router_ctx_t *ctx, const char *topic
         }
     }
 
-    LOG_WARN("Unknown topic: '%.s'", topic);
+    LOG_WARN("Unknown topic: '%s'", topic);
 }
 
 static void *in_worker(void *arg) {
