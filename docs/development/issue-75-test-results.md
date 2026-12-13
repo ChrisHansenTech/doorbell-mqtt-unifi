@@ -65,12 +65,24 @@
   - `python3 /home/chris/code/ha-apps/scripts/validate_apps.py` passed on both `feat/doorbell-mqtt-unifi-app` (`0.3.0`) and `testing` (`0.3.1-rc.1`) branches (`repository.yaml`, `doorbell-mqtt-unifi/config.yaml`, `translations/en.yaml`, schema/options/translations alignment, semver, non-`:latest` image reference, `CHANGELOG.md` heading, and `icon.png` 256×256 / `logo.png` 500×200 PNG verification).
   - YAML syntax verified via `yaml.safe_load` for all workflow files across both repositories (`ci.yml`, `release.yml`, `ha-image.yml`, `ha-rc-publish.yml`, `validate.yml`, `sync-release.yml`).
 
-### 1.8 Release Candidate Multi-Arch Container Build & Public GHCR Verification (`0.3.1-rc.1`)
+### 1.8 Release Candidate & Dev Image Multi-Arch Verification
 - **Result:** PASS
-  - GitHub Actions run [`49144974900`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49144974900) (`ha-rc/0.3.1-rc.1`) executed `make lint`, `make test-ha`, base image verification (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.0`), multi-arch Docker Buildx build (`linux/amd64`, `linux/arm64`), push, and GHCR manifest verification — completed with `success`.
-  - Unauthenticated anonymous pull against `https://ghcr.io/v2/chrishansentech/doorbell-mqtt-unifi-ha/manifests/0.3.1-rc.1` returned `HTTP 200` (`application/vnd.oci.image.index.v1+json`) containing:
-    - `linux/amd64` (`sha256:50f7dba5e5f532c2e95e96ef15746ddcb84dc929e2411cdeed7e12af82242e29`)
-    - `linux/arm64` (`sha256:4aac6ba4742ec0e7ff91555875563d1efb45ebed8f203c906607f03fc7e80cf5`)
+  - **`0.3.1-rc.1` (branch RC workflow):** GitHub Actions run [`49144974900`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49144974900) (`ha-rc/0.3.1-rc.1`) succeeded; anonymous GHCR pull returned `HTTP 200` with `linux/amd64` (`sha256:50f7dba5...`) and `linux/arm64` (`sha256:4aac6ba4...`).
+  - **Merged `dev` standalone images (`5fc03e5`):** GitHub Actions `CI` ([`49150763240`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150763240)) and `Dev Image` ([`49150763263`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150763263)) succeeded; anonymous GHCR pulls for both `:dev` and `:sha-5fc03e5` returned `HTTP 200` with `linux/amd64` (`sha256:f33852dc...`) and `linux/arm64` (`sha256:93bbffce...`). Confirmed `:latest` remained untouched (`v0.3.0`).
+  - **`0.3.1-rc.2` (production `ha-image.yml` `workflow_dispatch` on `dev`):** GitHub Actions run [`49150822277`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150822277) succeeded; anonymous GHCR pull for `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1-rc.2` returned `HTTP 200` with `linux/amd64` (`sha256:87a9a3fe...`) and `linux/arm64` (`sha256:1a71abd7...`).
+
+### 1.9 Live Home Assistant Lab & Physical Doorbell Validation (`0.3.1-rc.1`)
+- **Result:** PASS (executed by maintainer in live Home Assistant OS lab with physical UniFi Protect G4 Doorbell Pro):
+  - Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`) and installation
+  - Native Home Assistant configuration interface (save & App restart)
+  - Application startup and native Home Assistant App logging
+  - Real-world SSH connection timeout handling under inter-VLAN firewall restrictions
+  - Successful SSH connectivity to the physical UniFi G4 Doorbell Pro
+  - **Download Assets** functionality
+  - Profile file management through **Studio Code Server**
+  - Adding a profile preset via the native Home Assistant configuration UI
+  - MQTT device discovery and entity interaction
+  - Successful profile application following a physical doorbell restart
 
 ---
 
@@ -88,22 +100,14 @@
 
 ---
 
-## 4. Tests Requiring a Live Home Assistant Environment (Manual)
+## 4. Remaining Manual Tests Requiring Live Home Assistant / Docker / Hardware
 
-Documented in [docs/ha-app-testing.md](../ha-app-testing.md) (Category A & C, Scenarios 1–6 and 12–17):
-- Adding `ChrisHansenTech/ha-apps` in Home Assistant App Store and installing `Doorbell MQTT UniFi`
-- Supervisor Configuration UI rendering, masked password fields, and `translations/en.yaml` display
-- Live Mosquitto broker discovery via Home Assistant Supervisor
-- Persistent `/addon_configs/<slug>` access via Samba / Studio Code Server / File Editor / SSH
-- App restart, Home Assistant restart, App upgrade, Backup & Restore, standalone Docker migration, and standalone Docker container regression
-
----
-
-## 5. Tests Requiring a Physical UniFi G4 Doorbell Pro (Manual)
-
-Documented in [docs/ha-app-testing.md](../ha-app-testing.md) (Category B, Scenarios 7–11) and [docs/hardware-testing.md](../hardware-testing.md):
-- Live SSH authentication with `UNIFI_PROTECT_RECOVERY_CODE` (`Test Config` button)
-- Live IPC and Legacy profile upload/application
-- Profile validation (`Validate Profile`) and `Reapply Last Profile`
-- Live `Asset Download` from the doorbell
-- Audible ad-hoc SFX playback via `playSound.sh`
+Documented in [docs/ha-app-testing.md](../ha-app-testing.md) (not yet executed in lab/production):
+- Native Home Assistant App update flow (`0.3.1-rc.1` → `0.3.1-rc.2` via `#testing`) and persistence verification
+- Manual external MQTT broker configuration (and TLS/mTLS if applicable)
+- Ad-hoc SFX preset playback on the physical doorbell
+- Profile Validation (`Validate Profile`), `Reapply Last Profile`, and optional `Default` fallback assets
+- Home Assistant Core / host reboot recovery
+- Home Assistant Backup and Restore
+- Standalone Docker `dev` container regression (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:dev` / `:sha-5fc03e5`)
+- Production Home Assistant migration / deployment validation prior to authorizing official `v0.3.1` release

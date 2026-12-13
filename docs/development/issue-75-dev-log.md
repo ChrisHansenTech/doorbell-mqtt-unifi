@@ -97,3 +97,36 @@ During analysis, two existing C-level behaviors were identified that affected th
 - **Published image verified:** `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1-rc.1` (GitHub Actions run `49144974900`, wrapping `ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.0`), confirmed publicly accessible via unauthenticated GHCR pull (`HTTP 200`) for both `linux/amd64` and `linux/arm64`.
 - **Testing App repository branch:** Created `testing` branch in `ChrisHansenTech/ha-apps` from `feat/doorbell-mqtt-unifi-app` referencing `0.3.1-rc.1` (`https://github.com/ChrisHansenTech/ha-apps#testing`) and validated with `scripts/validate_apps.py`.
 - **Restrictions upheld:** PR #76 and PR #1 remain open and unmerged; no GitHub Release created; standalone `doorbell-mqtt-unifi` images and `:latest` untouched; stable `ha-apps` `main` and PR #1 branches untouched; Issue #75 remains open.
+
+---
+
+## 8. Lab Validation & Release Preparation (`0.3.1-rc.2`)
+
+### 8.1 Initial Home Assistant Lab Validation (`0.3.1-rc.1`)
+Maintainer manual validation in a live Home Assistant OS lab environment with a physical UniFi Protect G4 Doorbell Pro confirmed:
+- Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`) and installation (`0.3.1-rc.1`).
+- Native configuration interface rendering, save, and App restart.
+- Application startup and native Home Assistant App logging.
+- Real-world SSH connection timeout behavior under inter-VLAN firewall restrictions (fail-safe timeout & reporting).
+- Successful SSH connectivity to the physical doorbell once firewall access was allowed.
+- **Download Assets** functionality capturing active doorbell assets into persistent storage.
+- Profile file management via **Studio Code Server** under `/addon_configs/<slug>/profiles/`.
+- Adding a profile preset through the native Home Assistant configuration UI, saving, and restarting.
+- MQTT device discovery and Home Assistant entity interaction.
+- Successful profile application following a physical doorbell restart.
+
+### 8.2 Integration & Pre-Release Milestones
+- **PR #76 merged into `dev`** (squash commit `5fc03e5`); `CI` (`49150763240`) and `Dev Image` (`49150763263`) both passed.
+- **Standalone development images verified on GHCR:** `ghcr.io/chrishansentech/doorbell-mqtt-unifi:dev` and `:sha-5fc03e5` publicly pullable (`HTTP 200`) for `linux/amd64` and `linux/arm64`; `:latest` verified untouched.
+- **Second release candidate published (`0.3.1-rc.2`):** Dispatched `.github/workflows/ha-image.yml` natively from `dev` (`49150822277`, `app_version=0.3.0`, `ha_version=0.3.1-rc.2`, `sync_ha_apps=false`), publishing publicly accessible multi-arch `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1-rc.2`.
+- **`ChrisHansenTech/ha-apps#testing` updated:** Bumped to `0.3.1-rc.2` (`771ed80`) with changelog notes and validated via `scripts/validate_apps.py` to test Home Assistant's native App update flow (`0.3.1-rc.1` → `0.3.1-rc.2`).
+- **`ChrisHansenTech/ha-apps` PR #1 prepared for `v0.3.1`:** Updated `feat/doorbell-mqtt-unifi-app` (`955e299`) to `version: "0.3.1"`, updated `CHANGELOG.md`/`DOCS.md`/`translations/en.yaml`, verified `Validate Apps` CI green, and kept PR #1 unmerged with an explicit merge hold until official `v0.3.1` publishes `doorbell-mqtt-unifi-ha:0.3.1`.
+
+### 8.3 Release Automation Publication Order Review
+Audited `.github/workflows/release.yml`, `.github/workflows/ha-image.yml`, and `ChrisHansenTech/ha-apps/.github/workflows/sync-release.yml`:
+1. Tag `v0.3.1` on `main` triggers `release.yml` → `release` job runs tests, publishes `doorbell-mqtt-unifi:0.3.1` + `:latest` (multi-arch), and creates GitHub Release `v0.3.1` (making the release URL valid before downstream changelog generation).
+2. `ha-release` job (`needs: release`) calls `ha-image.yml` → runs `make lint` + `make test-ha`, verifies `doorbell-mqtt-unifi:0.3.1` multi-arch manifest on GHCR, builds & pushes `doorbell-mqtt-unifi-ha:0.3.1` (`linux/amd64`, `linux/arm64`), and verifies the pushed HA manifest on GHCR.
+3. **For initial `v0.3.1` release:** Once `doorbell-mqtt-unifi-ha:0.3.1` is verified on GHCR, merge `ChrisHansenTech/ha-apps` PR #1 into `main` (note: `repository_dispatch` is a no-op until `sync-release.yml` exists on `ha-apps` `main`).
+4. **For subsequent releases (`v0.3.2+`):** `ha-image.yml` dispatches `doorbell-mqtt-unifi-release` to `ChrisHansenTech/ha-apps` (using `HA_APPS_DISPATCH_TOKEN`), and `sync-release.yml` re-verifies the GHCR multi-arch manifest before opening a version-bump PR against `main`.
+
+This ordering guarantees Home Assistant App metadata can never reference an unavailable container image.
