@@ -130,3 +130,26 @@ Audited `.github/workflows/release.yml`, `.github/workflows/ha-image.yml`, and `
 4. **For subsequent releases (`v0.3.2+`):** `ha-image.yml` dispatches `doorbell-mqtt-unifi-release` to `ChrisHansenTech/ha-apps` (using `HA_APPS_DISPATCH_TOKEN`), and `sync-release.yml` re-verifies the GHCR multi-arch manifest before opening a version-bump PR against `main`.
 
 This ordering guarantees Home Assistant App metadata can never reference an unavailable container image.
+
+---
+
+## 9. Official `v0.3.1` Release Execution & Verification
+
+- **PRs merged:**
+  - `ChrisHansenTech/doorbell-mqtt-unifi` PR #76 (`issue/75-home-assistant-app-support` → `dev`, `5fc03e5`)
+  - `ChrisHansenTech/doorbell-mqtt-unifi` PR #77 (`docs/issue-75-v0.3.1-release-docs` → `dev`, `cfe2359`)
+  - `ChrisHansenTech/doorbell-mqtt-unifi` PR #78 (`Release v0.3.1`: `dev` → `main`, `133f5f8`)
+  - `ChrisHansenTech/ha-apps` PR #1 (`feat/doorbell-mqtt-unifi-app` → `main`, `9cfb78d`, merged only after `doorbell-mqtt-unifi-ha:0.3.1` was verified public on GHCR)
+- **Official release workflow (`v0.3.1` tag on `133f5f8`):**
+  - GitHub Actions run [`49154902812`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49154902812) completed with `success` (`release` job `151210042359` + `ha-release` job `151210823426`).
+  - GitHub Release live at https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/releases/tag/v0.3.1.
+- **Published multi-arch container images (verified publicly pullable via unauthenticated GHCR `HTTP 200`):**
+  - `ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.1` (`linux/amd64` `sha256:3147ca97...`, `linux/arm64` `sha256:75c5c64f...`)
+  - `ghcr.io/chrishansentech/doorbell-mqtt-unifi:latest` (identical digests to `0.3.1`)
+  - `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1` (`linux/amd64` `sha256:a9141577...`, `linux/arm64` `sha256:efc38265...`; `io.hass.version: "0.3.1"`, `org.opencontainers.image.base.name: "ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.1"`)
+- **Cross-repository release automation verified:**
+  - Confirmed `HA_APPS_DISPATCH_TOKEN` secret configured in `doorbell-mqtt-unifi` and `Dispatch release sync to ChrisHansenTech/ha-apps` succeeded in `ha-release` (`151210823426`).
+  - Confirmed `Validate Apps` passed on `ChrisHansenTech/ha-apps` `main` (run [`49155543679`](https://github.com/ChrisHansenTech/ha-apps/actions/runs/49155543679)).
+  - Confirmed `Sync App Release` (`sync-release.yml`, run [`49155633795`](https://github.com/ChrisHansenTech/ha-apps/actions/runs/49155633795)) passed end-to-end (verified GHCR multi-arch manifest for `0.3.1`, ran `scripts/validate_apps.py`, and exited cleanly with no duplicate PR since `main` is already at `0.3.1`).
+  - Confirmed `ChrisHansenTech/ha-apps` `testing` branch (`771ed80`) preserved for future RC testing.
+- **Issue #75:** Updated with completion summary comment and kept **OPEN** pending final maintainer production installation verification.
