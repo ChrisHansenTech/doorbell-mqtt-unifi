@@ -62,8 +62,15 @@
 
 ### 1.7 `ha-apps` Repository & Workflow Validation
 - **Result:** PASS
-  - `python3 /home/chris/code/ha-apps/scripts/validate_apps.py` passed (`repository.yaml`, `doorbell-mqtt-unifi/config.yaml`, `translations/en.yaml`, schema/options/translations alignment, semver, non-`:latest` image reference, `CHANGELOG.md` heading, and `icon.png` 256×256 / `logo.png` 500×200 PNG verification).
-  - YAML syntax verified via `yaml.safe_load` for all five workflow files across both repositories (`ci.yml`, `release.yml`, `ha-image.yml`, `validate.yml`, `sync-release.yml`).
+  - `python3 /home/chris/code/ha-apps/scripts/validate_apps.py` passed on both `feat/doorbell-mqtt-unifi-app` (`0.3.0`) and `testing` (`0.3.1-rc.1`) branches (`repository.yaml`, `doorbell-mqtt-unifi/config.yaml`, `translations/en.yaml`, schema/options/translations alignment, semver, non-`:latest` image reference, `CHANGELOG.md` heading, and `icon.png` 256×256 / `logo.png` 500×200 PNG verification).
+  - YAML syntax verified via `yaml.safe_load` for all workflow files across both repositories (`ci.yml`, `release.yml`, `ha-image.yml`, `ha-rc-publish.yml`, `validate.yml`, `sync-release.yml`).
+
+### 1.8 Release Candidate Multi-Arch Container Build & Public GHCR Verification (`0.3.1-rc.1`)
+- **Result:** PASS
+  - GitHub Actions run [`49144974900`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49144974900) (`ha-rc/0.3.1-rc.1`) executed `make lint`, `make test-ha`, base image verification (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.0`), multi-arch Docker Buildx build (`linux/amd64`, `linux/arm64`), push, and GHCR manifest verification — completed with `success`.
+  - Unauthenticated anonymous pull against `https://ghcr.io/v2/chrishansentech/doorbell-mqtt-unifi-ha/manifests/0.3.1-rc.1` returned `HTTP 200` (`application/vnd.oci.image.index.v1+json`) containing:
+    - `linux/amd64` (`sha256:50f7dba5e5f532c2e95e96ef15746ddcb84dc929e2411cdeed7e12af82242e29`)
+    - `linux/arm64` (`sha256:4aac6ba4742ec0e7ff91555875563d1efb45ebed8f203c906607f03fc7e80cf5`)
 
 ---
 

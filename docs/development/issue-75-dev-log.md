@@ -84,6 +84,16 @@ During analysis, two existing C-level behaviors were identified that affected th
 1. **Docker container build & runtime smoke check** on a Docker host (or via GitHub Actions `ha-image.yml`) was not executed locally due to no local Docker daemon socket.
 2. **Live Home Assistant OS + physical UniFi G4 Doorbell Pro tests** (`docs/ha-app-testing.md`) must be executed manually after merging PRs and publishing `doorbell-mqtt-unifi-ha:0.3.0`.
 3. **Manual GitHub configuration required:**
-   - Ensure `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha` package visibility is **Public** after initial publish.
+   - Ensure `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha` package visibility is **Public** *(confirmed public on GHCR as of `0.3.1-rc.1`!)*.
    - Create fine-grained PAT (`ChrisHansenTech/ha-apps` → `Contents: Read and write`) and store as `HA_APPS_DISPATCH_TOKEN` secret in `ChrisHansenTech/doorbell-mqtt-unifi`.
    - Review & merge the PRs in both repositories, then trigger `Actions → Home Assistant App Image` (`app_version: 0.3.0`) to publish the initial `0.3.0` App image.
+
+---
+
+## 7. Release Candidate Preparation (`0.3.1-rc.1`)
+
+- **Publishing method selected:** Branch-specific GitHub Actions workflow (`.github/workflows/ha-rc-publish.yml`) on an isolated branch `ha-rc/0.3.1-rc.1` branched from `issue/75-home-assistant-app-support`.
+  - **Rationale:** Local Docker Buildx was unavailable (Docker Desktop not running; no `/var/run/docker.sock`; `gh` CLI token lacks `write:packages`), and GitHub Actions cannot `workflow_dispatch` `.github/workflows/ha-image.yml` until it exists on the default branch (`dev`). Running a `push`-triggered RC workflow on `ha-rc/0.3.1-rc.1` reused `./.github/workflows/ha-image.yml` directly (live-validating `ha-image.yml` and `ha/Dockerfile` pre-merge), enforced `-rc.` naming and non-overwrite GHCR checks, and kept PR #76 clean.
+- **Published image verified:** `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1-rc.1` (GitHub Actions run `49144974900`, wrapping `ghcr.io/chrishansentech/doorbell-mqtt-unifi:0.3.0`), confirmed publicly accessible via unauthenticated GHCR pull (`HTTP 200`) for both `linux/amd64` and `linux/arm64`.
+- **Testing App repository branch:** Created `testing` branch in `ChrisHansenTech/ha-apps` from `feat/doorbell-mqtt-unifi-app` referencing `0.3.1-rc.1` (`https://github.com/ChrisHansenTech/ha-apps#testing`) and validated with `scripts/validate_apps.py`.
+- **Restrictions upheld:** PR #76 and PR #1 remain open and unmerged; no GitHub Release created; standalone `doorbell-mqtt-unifi` images and `:latest` untouched; stable `ha-apps` `main` and PR #1 branches untouched; Issue #75 remains open.
