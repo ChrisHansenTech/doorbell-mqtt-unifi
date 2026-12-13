@@ -64,6 +64,29 @@ Startup creates missing directories under `/config/` and **never overwrites** ex
 
 ---
 
+## Recommended Profile Creation Workflow
+
+The simplest way to build profiles does **not** require manually creating `profile.json` files, converting animation/audio assets, or running Docker commands:
+
+1. Configure your desired welcome animation and ring sound using the official **UniFi Protect** application.
+2. Press the **Download Assets** entity on the Doorbell MQTT UniFi device in Home Assistant.
+3. Access the downloaded profile under `/addon_configs/<slug>/profiles/downloads/<YYYYMMDD_HHMMSS>/` using **Samba Share**, **Studio Code Server**, or another compatible Home Assistant file management App.
+4. Move and rename that downloaded directory into your desired location under `profiles/` (for example, `profiles/christmas`).
+5. Open the Doorbell MQTT UniFi **Configuration** tab in Home Assistant and add the profile's display name and directory name under **Profile Presets**.
+6. Click **Save** and restart the App when prompted.
+7. Select the new profile using the discovered Home Assistant **Presets** MQTT entity.
+
+---
+
+## Doorbell SSH, Firewall & Troubleshooting
+
+- **SSH & Recovery Code**: Enable SSH on your UniFi G4 Doorbell Pro and retrieve the Recovery Code from **UniFi Protect → Settings → System → Advanced → Recovery Code**.
+- **Inter-VLAN Firewall Rules**: Ensure Home Assistant can reach the doorbell on **TCP port 22**. If an inter-VLAN firewall silently drops packets, operations time out after **10 seconds** and report `ERROR_SSH_CONNECTION_TIMEOUT` (`3003`).
+- **Native Logs**: Inspect the App's **Log** tab in Home Assistant (temporarily set `log_level: debug` if diagnosing connectivity or translation issues; credentials and recovery codes are never printed to logs).
+- **Native Updates & Backups**: Updates arrive through Home Assistant's normal App Store update flow without modifying your configuration or files under `/addon_configs/<slug>`. Both `/data` options and `/addon_configs/<slug>` profiles, sounds, and state are included automatically in Home Assistant backups and restores.
+
+---
+
 ## Migrating from Standalone Docker
 
 1. Record your existing `MQTT_INSTANCE` (default `default`), `MQTT_PREFIX` (default `chrishansentech`), `UNIFI_APPLY_METHOD`, `presets`, `sfx`, and `defaultAssets` settings.
@@ -74,7 +97,7 @@ Startup creates missing directories under `/config/` and **never overwrites** ex
    - `/sounds/*` → `/addon_configs/<slug>/sounds/`
    - `/config/state/last_applied.json` → `/addon_configs/<slug>/state/last_applied.json`
    - *(Optional)* `/config/certs/*` → `/addon_configs/<slug>/certs/`
-5. Configure the App using the **exact same `device_instance` and `mqtt_prefix`** so Home Assistant reuses your existing device, entity IDs, history, and automations.
+5. Configure the App using the **exact same `device_instance` and `mqtt_prefix`** (and connected to the same MQTT broker) so Home Assistant automatically reuses your existing MQTT device, entity IDs, history, dashboards, and automations without duplication or breaking changes.
 6. If `defaultAssets` was enabled with `directory: "/profiles/default-assets"`, set `default_assets.directory` to `"default-assets"` (resolves to `/config/profiles/default-assets`).
 7. Start the App and verify entities reconnect cleanly before removing the old Docker container.
 

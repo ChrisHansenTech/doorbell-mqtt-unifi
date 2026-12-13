@@ -54,3 +54,7 @@ Thumbs.db
 .env
 config.json
 compile_commands.json
+
+# ---- Python test cache ----
+__pycache__/
+*.py[cod]
