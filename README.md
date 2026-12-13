@@ -257,7 +257,29 @@ Playback typically begins in under 1 second.
 
 SFX playback is mutex-protected to prevent concurrent executions.
 
-## Quick Start (Docker Recommended)
+## Installation
+
+**Doorbell MQTT UniFi** supports two first-class deployment methods backed by the same C11 application codebase:
+
+| Installation Method | Best For | Key Benefits |
+| --- | --- | --- |
+| **Home Assistant App** *(Recommended for HAOS / Supervised)* | Home Assistant OS and Home Assistant Supervised users | App Store installation, native configuration UI, automatic Mosquitto MQTT discovery, Studio Code Server / Samba file management, native logs, updates, and backup/restore |
+| **Standalone Docker** | Docker / Docker Compose / Portainer, Home Assistant Container/Core, or multi-doorbell setups | Lightweight standalone container (`linux/amd64`, `linux/arm64`) with zero Home Assistant dependencies |
+
+### Option 1: Home Assistant App (HAOS / Supervised)
+
+Install directly from the Home Assistant App Store using the official [ChrisHansenTech/ha-apps](https://github.com/ChrisHansenTech/ha-apps) repository:
+
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FChrisHansenTech%2Fha-apps)
+
+1. Click the badge above (or add `https://github.com/ChrisHansenTech/ha-apps` under **Settings → Apps → App Store → ⋮ → Repositories**).
+2. Install **Doorbell MQTT UniFi**, enter your doorbell IP/hostname and UniFi Protect Recovery Code in the **Configuration** tab, and start the App.
+3. Automatic Mosquitto MQTT broker discovery, persistent storage (`/addon_configs/<slug>`), Samba/Studio Code Server file management, native logs, updates, and Home Assistant backup/restore work out of the box.
+4. Create new profiles without writing JSON or converting assets manually by configuring animations/sounds in UniFi Protect, pressing **Download Assets** in Home Assistant, moving the downloaded folder under `profiles/`, and adding it in the native App Configuration UI.
+
+See [docs/home-assistant-app.md](docs/home-assistant-app.md) for the complete Home Assistant App setup, profile creation workflow, SFX management, Docker migration, and troubleshooting guide.
+
+### Option 2: Standalone Docker
 
 On first startup, if `/config/config.json` does not exist, the container generates a sample configuration file.
 
