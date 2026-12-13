@@ -11,6 +11,7 @@ Automated tests are organized into three layers:
 1. **Unit Tests (`tests/test_*.c`)** — Test individual C modules in isolation. External library and transport boundaries (`libpaho-mqtt3c`, `libssh2`, TCP sockets, `mqtt_*`, `ssh_*`) are intercepted at link time via GCC's `-Wl,--wrap=<symbol>` mechanism so real application logic runs deterministically without external services or production code changes.
 2. **Integration Tests (`tests/integration/test_*.c`)** — Exercise full multi-module workflows end-to-end (config loading → profile repo → HA topics/discovery/bind → `mqtt_router` worker thread → `command_*` → `unifi_remote` → `unifi_ipc` → `state` persistence & SHA-256 validation → `ha_status` MQTT publishes) against an in-memory simulated doorbell state.
 3. **Deployment & Smoke Tests (`tests/smoke/test_*.c`)** — Execute the compiled `doorbell-mqtt-unifi` binary in isolated child processes with temporary directories and environment variables to validate startup failure handling, configuration loading, banner output, and clean `SIGTERM` shutdown.
+4. **Home Assistant App Wrapper Tests (`tests/ha/test_ha_wrapper.py`)** — Exercise `ha/run.sh` and `ha/lib/translate_config.sh` offline against isolated temp directories, a local mock Supervisor HTTP server (`/services/mqtt`), and the compiled `doorbell-mqtt-unifi` binary (config translation, persistent directory initialization, file preservation, secret isolation, TLS CA fallback, error handling, and graceful `SIGTERM` shutdown).
 
 All automated tests run completely offline: no physical UniFi doorbell, live UniFi Protect controller, MQTT broker, or SSH credentials are required.
 
@@ -90,6 +91,7 @@ make test
 make test-unit          # Unit tests only
 make test-integration   # Integration tests only
 make test-smoke         # Startup & deployment smoke tests only
+make test-ha            # Home Assistant App wrapper & config translation tests
 ```
 
 ### Run a single test suite
@@ -212,7 +214,7 @@ The following behaviors require a real UniFi Protect G4 Doorbell Pro, an MQTT br
 - Home Assistant MQTT Discovery ingestion, entity rendering, and UI interaction in a live Home Assistant instance.
 - Multi-architecture Docker container runtime behavior (`docker-entrypoint.sh` `PUID`/`PGID` `gosu` privilege drop and volume permissions).
 
-See [docs/hardware-testing.md](docs/hardware-testing.md) for the complete manual hardware validation procedures, safety rules, permanent expected behavior, and temporary limitations.
+See [docs/hardware-testing.md](docs/hardware-testing.md) for the complete manual hardware validation procedures, safety rules, permanent expected behavior, and temporary limitations, and [docs/ha-app-testing.md](docs/ha-app-testing.md) for the manual Home Assistant App integration test plan.
 
 ## Known Limitations
 

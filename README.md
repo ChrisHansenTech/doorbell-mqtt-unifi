@@ -257,7 +257,19 @@ Playback typically begins in under 1 second.
 
 SFX playback is mutex-protected to prevent concurrent executions.
 
-## Quick Start (Docker Recommended)
+## Quick Start (Home Assistant App — Easiest for HAOS / Supervised)
+
+If you run **Home Assistant OS** or **Home Assistant Supervised**, you can install **Doorbell MQTT UniFi** directly from the Home Assistant App Store using the official [ChrisHansenTech/ha-apps](https://github.com/ChrisHansenTech/ha-apps) repository:
+
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FChrisHansenTech%2Fha-apps)
+
+1. Click the badge above (or add `https://github.com/ChrisHansenTech/ha-apps` under **Settings → Apps → App Store → ⋮ → Repositories**).
+2. Install **Doorbell MQTT UniFi**, configure your doorbell IP/hostname and UniFi Protect Recovery Code in the **Configuration** tab, and start the App.
+3. Automatic Mosquitto MQTT broker discovery, persistent storage (`/addon_configs/<slug>`), and Home Assistant backup/restore work out of the box.
+
+See [docs/home-assistant-app.md](docs/home-assistant-app.md) for full Home Assistant App setup, profile/SFX management, migration from Docker, and troubleshooting documentation.
+
+## Quick Start (Standalone Docker)
 
 On first startup, if `/config/config.json` does not exist, the container generates a sample configuration file.
 
