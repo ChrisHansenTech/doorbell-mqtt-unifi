@@ -1,0 +1,89 @@
+# Development Log — Issue #75: Home Assistant App Installation Support
+
+**Issue:** [ChrisHansenTech/doorbell-mqtt-unifi#75](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/issues/75)  
+**Repositories:**
+- `ChrisHansenTech/doorbell-mqtt-unifi` (branch `issue/75-home-assistant-app-support`)
+- `ChrisHansenTech/ha-apps` (branch `feat/doorbell-mqtt-unifi-app`)
+
+---
+
+## 1. Architectural Decisions & Rationale
+
+### 1.1 Thin Multi-Stage Home Assistant Runtime Image (`ha/Dockerfile`)
+- **Decision:** Introduce a dedicated multi-stage `ha/Dockerfile` (`ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:<version>`) that copies `/app/doorbell-mqtt-unifi` and `/app/test-profile/` directly from the published standalone image `ghcr.io/chrishansentech/doorbell-mqtt-unifi:${APP_VERSION}` onto `debian:bookworm-slim` with `libssl3`, `libssh2-1`, `libpaho-mqtt1.3`, `ca-certificates`, `curl`, and `jq`.
+- **Rationale:**
+  1. Reuses the exact compiled `v0.3.0` binary bit-for-bit without cutting a new C feature release (`v0.4.0`).
+  2. Keeps standalone `Dockerfile` and `docker-entrypoint.sh` 100% untouched — zero Home Assistant dependencies (`curl`, `jq`, Supervisor logic) in standalone deployments.
+  3. Avoids inheriting `VOLUME ["/config", "/profiles", "/sounds"]` from standalone `Dockerfile`, which would otherwise create dangling anonymous Docker volumes for `/profiles` and `/sounds` inside Home Assistant.
+  4. Avoids `PUID=10001` ownership conflicts with Home Assistant's `/addon_configs/<slug>` share (Samba, Studio Code Server, File Editor, Supervisor backups).
+
+### 1.2 Zero C Source Code Changes for `v0.3.0`
+- **Decision:** Keep `src/*.c` and `include/*.h` completely unmodified.
+- **Rationale:** `src/main.c` already honors `DOORBELL_CONFIG_PATH`, `DOORBELL_STATE_DIR`, `DOORBELL_PROFILES_DIR`, `DOORBELL_SOUNDS_DIR`, `src/logger.c` honors `LOG_LEVEL`, `src/config.c` supports env var overrides for secrets (`MQTT_PASSWORD`, `MQTT_KEYPASS`, `UNIFI_PROTECT_RECOVERY_CODE`), and `src/main.c` handles `SIGINT`/`SIGTERM` cleanly.
+
+### 1.3 Single Source of Truth & Secret Isolation
+- **Decision:** Home Assistant Configuration UI (`/data/options.json`) is the sole source of truth in App mode. `ha/run.sh` atomically regenerates `/data/config.json` (mode `0600`) on startup with empty strings for `mqtt.password` and `mqtt.keypass`, passing all secrets (`UNIFI_PROTECT_RECOVERY_CODE`, `MQTT_PASSWORD`, `MQTT_KEYPASS`) exclusively via process environment variables.
+- **Rationale:** Eliminates drift between UI options and hand-edited `config.json` files, prevents credentials from ever being exposed over `/addon_configs` shares, and prevents secret leaks in logs even at `log_level: debug`.
+
+### 1.4 Supervisor `app_config`, `media:ro`, `ssl:ro`, and `init: true`
+- **Decision:** Use current 2026 Home Assistant Supervisor `map` entries (`app_config` read/write, `media` read-only, `ssl` read-only), `hassio_api: true`, `services: ["mqtt:want"]`, and `init: true` (Docker `tini` + `exec /app/doorbell-mqtt-unifi`, without S6-overlay/Bashio).
+- **Rationale:** Avoids 2026 Supervisor deprecation warnings (`addon_config` → `app_config`), keeps container lightweight and minimal, enables TLS custom CAs from `/ssl/`, prepares read-only `/media` access for future dynamic audio issues, and guarantees clean `SIGTERM` forwarding.
+
+### 1.5 Least-Privilege Cross-Repository Release Sync via Pull Request
+- **Decision:** `doorbell-mqtt-unifi/.github/workflows/ha-image.yml` verifies both `linux/amd64` and `linux/arm64` manifests on GHCR before dispatching `doorbell-mqtt-unifi-release` to `ChrisHansenTech/ha-apps` using a fine-grained PAT (`HA_APPS_DISPATCH_TOKEN` scoped exclusively to `ha-apps` with `Contents: Read and write`). `ha-apps/.github/workflows/sync-release.yml` re-verifies the GHCR manifest, updates `config.yaml` + `CHANGELOG.md`, runs `scripts/validate_apps.py`, and opens a Pull Request against `main`.
+- **Rationale:** Prevents Home Assistant App Store metadata from ever pointing to missing container images and gives the maintainer a review gate before updates roll out to users.
+
+---
+
+## 2. Findings in the Existing Codebase
+
+During analysis, two existing C-level behaviors were identified that affected the HA wrapper design:
+
+1. **`src/config.c:141` (`char host[40]`):** `config_load_mqtt()` uses a 40-byte stack buffer for `mqtt.host` (max 39 characters), unlike `config_ssh_t.host` (`256` bytes). Standard Supervisor hostnames (`core-mosquitto`, 14 chars) and IP addresses fit easily, while long FQDNs (>39 chars) would fail config load. To avoid unnecessary C changes for `v0.3.0`, `ha/lib/translate_config.sh` validates `mqtt_host` length (`<= 39`) with a clear diagnostic message and documents the limit. *(Candidate for a minor future C fix: widen to `char host[256]`.)*
+2. **`src/mqtt.c:82` (TLS requires `cafile`):** When `mqtt.tls_enabled` is `1`, `mqtt_connect_internal()` returns `-1` if `mqtt.cafile` is empty (`MQTT_SSL=1 but MQTT_CAFILE not set`). When Supervisor MQTT discovery advertises `ssl: true` (or the user enables `mqtt_tls_enabled`) without specifying `mqtt_cafile`, `ha/lib/translate_config.sh` automatically defaults `cafile` to `/etc/ssl/certs/ca-certificates.crt` and logs guidance on using `/ssl/` or `/config/certs/` for custom CAs.
+3. **`src/command.c:292` (`./test-profile`):** The **Test Config** button resolves `./test-profile` relative to the working directory. `ha/Dockerfile` preserves `WORKDIR /app` and copies `/app/test-profile/` from the base image so **Test Config** works identically.
+
+---
+
+## 3. Summary of Changes by Repository
+
+### `ChrisHansenTech/doorbell-mqtt-unifi` (`issue/75-home-assistant-app-support`)
+- Added `ha/Dockerfile`, `ha/lib/translate_config.sh`, `ha/run.sh`.
+- Added offline automated test suite `tests/ha/test_ha_wrapper.py` (8 comprehensive test cases covering mock Supervisor HTTP discovery, manual MQTT, TLS CA fallback, secret isolation, file preservation, fail-fast validation, and real binary `SIGTERM` lifecycle).
+- Updated `Makefile` (`lint` checks `ha/` scripts; added `test-ha` target and included it in `check`).
+- Added `.github/workflows/ha-image.yml` and updated `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+- Updated `README.md` (added Home Assistant App installation section & My Home Assistant badge) and `TESTING.md`.
+- Added `docs/home-assistant-app.md`, `docs/ha-app-testing.md`, and `docs/development/issue-75-{plan,dev-log,test-results}.md`.
+
+### `ChrisHansenTech/ha-apps` (`feat/doorbell-mqtt-unifi-app`)
+- Created public repository `ChrisHansenTech/ha-apps` (MIT License) cloned alongside `doorbell-mqtt-unifi`.
+- Added `repository.yaml`, root `README.md` (with My Home Assistant badge and multi-app table).
+- Added `doorbell-mqtt-unifi/`: `config.yaml`, `translations/en.yaml`, `README.md`, `DOCS.md`, `CHANGELOG.md`, `icon.png` (256×256), and `logo.png` (500×200).
+- Added `scripts/validate_apps.py`, `.github/workflows/validate.yml`, and `.github/workflows/sync-release.yml`.
+
+---
+
+## 4. Issues Encountered & Resolutions
+
+- **Image generation format/aspect ratio:** Generated icons were JPEG (`1:1` and `16:9`); converted/cropped cleanly via Pillow to lossless optimized PNGs (`256x256` `icon.png` and `500x200` `logo.png`) and verified visually plus via `scripts/validate_apps.py`.
+- **Local Docker daemon unavailable in sandboxed WSL environment:** `/var/run/docker.sock` is not mounted in this environment, so `docker build` / `docker run` container smoke tests could not be executed locally here. All wrapper logic, Supervisor HTTP interactions, secret isolation, persistent storage initialization, file preservation, and real `bin/doorbell-mqtt-unifi` execution/shutdown were instead verified directly via `make test-ha`; container builds and multi-arch manifest checks are automated in `.github/workflows/ha-image.yml` and documented in `docs/ha-app-testing.md`.
+- **Untracked local user directory `profiles/test/`:** Observed in working tree before edits; left completely untouched and excluded from git staging.
+
+---
+
+## 5. Deviations from Issue #75 Assumptions
+
+- **`app_config` instead of legacy `addon_config`:** Issue #75 showed `/config/` storage without prescribing a specific map keyword; per current 2026 Home Assistant Supervisor documentation, `type: app_config` (`read_only: false`) was selected to avoid Supervisor deprecation warnings.
+- **No `config.json` in `/config/`:** Instead of storing a generated `config.json` in user-visible `/config/`, `/data/config.json` (`0600`, zero secrets) is generated in private Supervisor `/data` storage so `/config/` contains exclusively user-managed `profiles/`, `sounds/`, `state/`, and optional `certs/`.
+- **Dedicated `ha/Dockerfile` image (`doorbell-mqtt-unifi-ha`):** Rather than bloating standalone `Dockerfile` with `curl`/`jq` or inheriting `VOLUME ["/profiles", "/sounds"]`, a thin multi-stage image reuses the compiled `v0.3.0` binary cleanly.
+
+---
+
+## 6. Remaining Limitations & Manual Actions Required
+
+1. **Docker container build & runtime smoke check** on a Docker host (or via GitHub Actions `ha-image.yml`) was not executed locally due to no local Docker daemon socket.
+2. **Live Home Assistant OS + physical UniFi G4 Doorbell Pro tests** (`docs/ha-app-testing.md`) must be executed manually after merging PRs and publishing `doorbell-mqtt-unifi-ha:0.3.0`.
+3. **Manual GitHub configuration required:**
+   - Ensure `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha` package visibility is **Public** after initial publish.
+   - Create fine-grained PAT (`ChrisHansenTech/ha-apps` → `Contents: Read and write`) and store as `HA_APPS_DISPATCH_TOKEN` secret in `ChrisHansenTech/doorbell-mqtt-unifi`.
+   - Review & merge the PRs in both repositories, then trigger `Actions → Home Assistant App Image` (`app_version: 0.3.0`) to publish the initial `0.3.0` App image.

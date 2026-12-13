@@ -196,7 +196,7 @@ LDLIBS  ?= $(PAHO_LIBS) $(SSH2_LIBS) -lpthread -lcrypto
 
 # ===== Phony targets =====
 .PHONY: all release debug run clean distclean print dirs \
-        test test-bin test-unit test-integration test-smoke \
+        test test-bin test-unit test-integration test-smoke test-ha \
         test-san test-san-build test-san-clean \
         coverage coverage-build coverage-clean lint check
 
@@ -280,6 +280,11 @@ test-smoke: dirs $(BINDIR)/$(TARGET) $(SMOKE_TEST_BINS)
 		DOORBELL_TEST_BIN="$(BINDIR)/$(TARGET)" "$$t"; \
 	done
 
+test-ha: CFLAGS += $(OPT_DEBUG)
+test-ha: dirs $(BINDIR)/$(TARGET)
+	@echo "==> tests/ha/test_ha_wrapper.py"
+	DOORBELL_TEST_BIN="$(BINDIR)/$(TARGET)" python3 -m unittest discover -s tests/ha -p 'test_*.py' -v
+
 # Specialized test binaries with --wrap mocks
 $(BINDIR)/test_mqtt: $(CORE_OBJS) $(UNITY_OBJ) $(TEST_SUPPORT_OBJS) $(MOCK_PAHO_OBJ) $(OBJDIR)/tests/test_mqtt.o | $(BINDIR)
 	$(CC) $(LDFLAGS) $(WRAP_PAHO_FLAGS) $(CORE_OBJS) $(UNITY_OBJ) $(TEST_SUPPORT_OBJS) $(MOCK_PAHO_OBJ) $(OBJDIR)/tests/test_mqtt.o -o $@ $(LDLIBS)
@@ -336,6 +341,8 @@ coverage: coverage-clean
 lint:
 	@echo "==> Checking shell script syntax"
 	sh -n docker-entrypoint.sh
+	sh -n ha/run.sh
+	sh -n ha/lib/translate_config.sh
 	@echo "==> Checking strict C11 compilation warnings on first-party sources"
 	@set -e; \
 	for f in $(wildcard $(SRCDIR)/*.c); do \
@@ -348,7 +355,7 @@ lint:
 		echo "==> cppcheck not installed (optional); compiler syntax checks passed"; \
 	fi
 
-check: lint test release
+check: lint test test-ha release
 
 clean:
 	@$(RM) -r $(OBJDIR) build-cov build-san $(COVDIR)
