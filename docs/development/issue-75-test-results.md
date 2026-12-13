@@ -71,18 +71,33 @@
   - **Merged `dev` standalone images (`5fc03e5`):** GitHub Actions `CI` ([`49150763240`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150763240)) and `Dev Image` ([`49150763263`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150763263)) succeeded; anonymous GHCR pulls for both `:dev` and `:sha-5fc03e5` returned `HTTP 200` with `linux/amd64` (`sha256:f33852dc...`) and `linux/arm64` (`sha256:93bbffce...`). Confirmed `:latest` remained untouched (`v0.3.0`).
   - **`0.3.1-rc.2` (production `ha-image.yml` `workflow_dispatch` on `dev`):** GitHub Actions run [`49150822277`](https://github.com/ChrisHansenTech/doorbell-mqtt-unifi/actions/runs/49150822277) succeeded; anonymous GHCR pull for `ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:0.3.1-rc.2` returned `HTTP 200` with `linux/amd64` (`sha256:87a9a3fe...`) and `linux/arm64` (`sha256:1a71abd7...`).
 
-### 1.9 Live Home Assistant Lab & Physical Doorbell Validation (`0.3.1-rc.1`)
-- **Result:** PASS (executed by maintainer in live Home Assistant OS lab with physical UniFi Protect G4 Doorbell Pro):
-  - Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`) and installation
-  - Native Home Assistant configuration interface (save & App restart)
-  - Application startup and native Home Assistant App logging
-  - Real-world SSH connection timeout handling under inter-VLAN firewall restrictions
-  - Successful SSH connectivity to the physical UniFi G4 Doorbell Pro
-  - **Download Assets** functionality
-  - Profile file management through **Studio Code Server**
-  - Adding a profile preset via the native Home Assistant configuration UI
-  - MQTT device discovery and entity interaction
-  - Successful profile application following a physical doorbell restart
+### 1.9 User-Performed Manual Integration Testing (`0.3.1-rc.1` → `0.3.1-rc.2` & Standalone Docker)
+- **Executor:** Repository maintainer (live Home Assistant OS lab, physical UniFi Protect G4 Doorbell Pro, and standalone Docker host — *recorded as user-performed manual integration tests; not independently executed by the coding agent*).
+- **Result:** PASS across all 24 validated scenarios:
+  1. Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`)
+  2. Installation of the `0.3.1-rc.1` App
+  3. Application initialization and startup
+  4. Native Home Assistant configuration interface
+  5. Automatic MQTT broker configuration
+  6. Real-world 10-second SSH connection timeout caused by inter-VLAN firewall restrictions silently dropping TCP traffic
+  7. Successful SSH connectivity after correcting the firewall configuration
+  8. MQTT device and entity discovery
+  9. Reuse of existing MQTT devices and entities previously created by the standalone Docker deployment
+  10. **Download Assets** functionality
+  11. Persistent profile and asset storage
+  12. Moving downloaded assets into `profiles/christmas` using Home Assistant **Studio Code Server**
+  13. Adding a profile through the native Home Assistant App configuration interface
+  14. Native Home Assistant configuration save and App restart prompt
+  15. Successful profile application following a physical doorbell restart initiated through UniFi Protect
+  16. **Profile Validation**
+  17. **Reapplication of the last applied profile**
+  18. **Ad-hoc SFX playback**
+  19. Native Home Assistant App logging
+  20. Native Home Assistant update notification
+  21. Successful upgrade from `0.3.1-rc.1` to `0.3.1-rc.2`
+  22. Continued functionality following the upgrade
+  23. Home Assistant App **Backup and Restore**
+  24. Regression testing of the regular standalone development Docker container following the merge into `dev`
 
 ---
 
@@ -100,14 +115,30 @@
 
 ---
 
-## 4. Remaining Manual Tests Requiring Live Home Assistant / Docker / Hardware
+## 4. Remaining Manual Verification (Post-v0.3.1 Release)
 
-Documented in [docs/ha-app-testing.md](../ha-app-testing.md) (not yet executed in lab/production):
-- Native Home Assistant App update flow (`0.3.1-rc.1` → `0.3.1-rc.2` via `#testing`) and persistence verification
-- Manual external MQTT broker configuration (and TLS/mTLS if applicable)
-- Ad-hoc SFX preset playback on the physical doorbell
-- Profile Validation (`Validate Profile`), `Reapply Last Profile`, and optional `Default` fallback assets
-- Home Assistant Core / host reboot recovery
-- Home Assistant Backup and Restore
-- Standalone Docker `dev` container regression (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:dev` / `:sha-5fc03e5`)
-- Production Home Assistant migration / deployment validation prior to authorizing official `v0.3.1` release
+- Installing the official stable `0.3.1` Home Assistant App from `https://github.com/ChrisHansenTech/ha-apps` (non-testing `main` branch) in the production Home Assistant deployment
+- Migrating the lab Home Assistant instance from `#testing` to the stable repository (`https://github.com/ChrisHansenTech/ha-apps`)
+- *(Optional)* Live manual external MQTT broker + TLS/mTLS test in Home Assistant OS (verified offline via `make test-ha`)
+
+---
+
+## 5. Issue #75 Acceptance Criteria Status
+
+| Acceptance Criterion | Status | Evidence |
+| --- | --- | --- |
+| Public `ChrisHansenTech/ha-apps` repository created | **Done** | https://github.com/ChrisHansenTech/ha-apps |
+| Home Assistant recognizes repository as valid App repository | **Done** | User-performed lab validation + `scripts/validate_apps.py` |
+| Doorbell MQTT UniFi installable through Home Assistant | **Done** | User-performed lab validation (`0.3.1-rc.1` → `0.3.1-rc.2`); final stable `0.3.1` install pending user confirmation |
+| Native Home Assistant configuration interface | **Done** | `config.yaml` + `translations/en.yaml` + user-performed lab validation |
+| Automatic and manual MQTT configuration supported | **Done** | Auto validated in lab + offline; manual & TLS/mTLS validated offline (`make test-ha`) |
+| Existing MQTT entities discovered and reused correctly | **Done** | User-performed lab validation confirming entity/device reuse from standalone Docker |
+| Existing profile and SFX functionality supported | **Done** | User-performed lab validation (Download Assets, Studio Code Server, apply after doorbell reboot, Validate Profile, Reapply, Ad-hoc SFX) |
+| User profiles and sounds persist across restarts and upgrades | **Done** | User-performed lab validation (`0.3.1-rc.1` → `0.3.1-rc.2`) + `make test-ha` |
+| Persistent storage and backup behavior documented and validated | **Done** | User-performed Backup & Restore validation + `DOCS.md` / `docs/home-assistant-app.md` |
+| Home Assistant `/media` read-only access configured | **Done** | `map: [{type: media, read_only: true}]` |
+| Automated build and release workflows established | **Done** | `release.yml`, `ha-image.yml`, `sync-release.yml`, `validate.yml` |
+| Existing standalone Docker deployments remain compatible | **Done** | User-performed standalone `dev` Docker regression + untouched `Dockerfile`/`docker-entrypoint.sh` |
+| Installation, migration, and troubleshooting documentation complete | **Done** | `README.md`, `docs/home-assistant-app.md`, `ha-apps/README.md`, `ha-apps/doorbell-mqtt-unifi/DOCS.md` |
+| Automated tests and regression tests pass | **Done** | `make lint`, `make test` (203/203), `make test-san`, `make coverage` (87.9%/100.0%/76.7%), `make release`, `make test-ha` (8/8), `scripts/validate_apps.py` |
+| Manual Home Assistant integration test plan available | **Done** | `docs/ha-app-testing.md` |

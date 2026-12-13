@@ -25,8 +25,10 @@ This document records the approved implementation plan for [GitHub Issue #75](ht
 
 ## 3. Release Automation & Security
 
+- **Target official release:** `v0.3.1` (patch release introducing Home Assistant App installation support with zero new C application features; dynamic SFX remains out of scope for `v0.4.0`).
 - **CI**: `doorbell-mqtt-unifi` CI runs `make lint` (including `sh -n` on `ha/` scripts), `make test`, `make test-ha`, `make coverage`, `make release`, and `make test-san`; `ha-apps` CI runs `scripts/validate_apps.py`.
 - **Release pipeline**:
   - `.github/workflows/ha-image.yml` (callable from `release.yml` and independently via `workflow_dispatch`) validates base image manifests, builds/pushes `doorbell-mqtt-unifi-ha:<version>`, verifies both `linux/amd64` and `linux/arm64` manifests on GHCR, and dispatches `doorbell-mqtt-unifi-release` to `ChrisHansenTech/ha-apps` using a least-privilege fine-grained PAT (`HA_APPS_DISPATCH_TOKEN` scoped strictly to `ChrisHansenTech/ha-apps` with `Contents: Read and write`).
   - `ChrisHansenTech/ha-apps/.github/workflows/sync-release.yml` re-verifies the published GHCR manifest, updates `config.yaml` and `CHANGELOG.md`, runs `scripts/validate_apps.py`, and opens a Pull Request against `main` for maintainer review.
+  - A dedicated `testing` branch in `ChrisHansenTech/ha-apps` (`https://github.com/ChrisHansenTech/ha-apps#testing`) isolates release candidate testing from the stable `main` branch.
 - **Out of scope**: Dynamic local/URL audio playback, FFmpeg transcoding, native TTS, LLM Vision, web/Ingress UI, media player entity, and multi-doorbell single-instance management.

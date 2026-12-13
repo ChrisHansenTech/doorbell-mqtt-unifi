@@ -102,18 +102,18 @@ During analysis, two existing C-level behaviors were identified that affected th
 
 ## 8. Lab Validation & Release Preparation (`0.3.1-rc.2`)
 
-### 8.1 Initial Home Assistant Lab Validation (`0.3.1-rc.1`)
-Maintainer manual validation in a live Home Assistant OS lab environment with a physical UniFi Protect G4 Doorbell Pro confirmed:
-- Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`) and installation (`0.3.1-rc.1`).
-- Native configuration interface rendering, save, and App restart.
-- Application startup and native Home Assistant App logging.
-- Real-world SSH connection timeout behavior under inter-VLAN firewall restrictions (fail-safe timeout & reporting).
-- Successful SSH connectivity to the physical doorbell once firewall access was allowed.
-- **Download Assets** functionality capturing active doorbell assets into persistent storage.
-- Profile file management via **Studio Code Server** under `/addon_configs/<slug>/profiles/`.
-- Adding a profile preset through the native Home Assistant configuration UI, saving, and restarting.
-- MQTT device discovery and Home Assistant entity interaction.
-- Successful profile application following a physical doorbell restart.
+### 8.1 User-Performed Manual Integration Validation (`0.3.1-rc.1` → `0.3.1-rc.2`)
+The repository maintainer executed end-to-end manual integration testing in a live Home Assistant lab environment with a physical UniFi Protect G4 Doorbell Pro and a standalone Docker environment, validating all 24 scenarios below:
+- Home Assistant App repository registration (`https://github.com/ChrisHansenTech/ha-apps#testing`) and installation of `0.3.1-rc.1`.
+- Application initialization, startup, and native Home Assistant App logging.
+- Native Home Assistant configuration interface, automatic MQTT broker configuration, save, and restart prompt.
+- Real-world 10-second SSH connection timeout caused by inter-VLAN firewall rules silently dropping TCP traffic, followed by successful SSH connectivity once the firewall rule was corrected.
+- MQTT device and entity discovery, including reuse of existing MQTT devices and entities previously created by the standalone Docker deployment.
+- **Download Assets** functionality, persistent profile/asset storage, moving downloaded assets into `profiles/christmas` using **Home Assistant Studio Code Server**, adding the profile via the native App configuration UI, and successful profile application following a physical doorbell restart initiated through UniFi Protect.
+- **Profile Validation**, **Reapply Last Profile**, and **Ad-hoc SFX playback**.
+- Native Home Assistant update notification, successful upgrade from `0.3.1-rc.1` to `0.3.1-rc.2`, and continued operation following the upgrade.
+- Home Assistant App **Backup and Restore**.
+- Regression testing of the regular standalone development Docker container following the PR #76 merge into `dev`.
 
 ### 8.2 Integration & Pre-Release Milestones
 - **PR #76 merged into `dev`** (squash commit `5fc03e5`); `CI` (`49150763240`) and `Dev Image` (`49150763263`) both passed.
