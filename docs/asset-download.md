@@ -22,6 +22,8 @@ The Asset Download feature retrieves those converted assets.
 
 # Download Directory Structure
 
+> **Deployment path note:** The paths below show the default standalone Docker mount (`/profiles/`). If you are using the **Home Assistant App**, profiles live at `/addon_configs/<repo_prefix>_doorbell_mqtt_unifi/profiles/` on the host (container: `/config/profiles/`), and presets are added under **Profile Presets** in the App's **Configuration** tab instead of editing `config.json` — see the [Home Assistant App Documentation](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md).
+
 Completed downloads are saved to:
 
 ```
@@ -95,7 +97,9 @@ After a successful download:
 /profiles/party_time/
 ```
 
-3. Add the directory to the `presets` section in `config.json`:
+3. Register the directory as a preset:
+   - **Home Assistant App:** Add an entry under **Profile Presets** in the App's **Configuration** tab, save, and restart the App.
+   - **Standalone Docker:** Add the directory to the `presets` section in `config.json` and restart the container:
 
 ```json
 {
@@ -103,8 +107,6 @@ After a successful download:
   "directory": "party_time"
 }
 ```
-
-4. Restart the service to load the updated preset list.
 
 The profile can now be selected and applied like any other preset.
 

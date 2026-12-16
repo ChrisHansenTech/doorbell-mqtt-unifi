@@ -1,5 +1,7 @@
 # Configuration Reference
 
+> **Using the Home Assistant App?** Do **not** edit `config.json` manually — manage settings in the App's **Configuration** tab instead (see the [Home Assistant App Configuration Reference](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md#configuration-reference)).
+
 Configuration is loaded from `/config/config.json`.
 
 Environment variables override JSON values for supported settings. Configuration is read on startup — restart the container after changes.
