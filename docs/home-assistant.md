@@ -8,6 +8,8 @@ Once the container is running and connected to MQTT, the device will appear unde
 
 If the device or entities are deleted, simply restart the service and they will be recreated.
 
+> **Deployment path & configuration note:** Examples below use standalone Docker paths (`/profiles/`, `/config/state/`) and `config.json`. If you run the **Home Assistant App**, configure presets, SFX presets, and default assets in the App's **Configuration** tab (do not edit `config.json`), and access persistent files under `/addon_configs/<repo_prefix>_doorbell_mqtt_unifi/` (`profiles/`, `sounds/`, `state/`) — see the [Home Assistant App Documentation](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md).
+
 # Device Overview
 
 Device name:
