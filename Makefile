@@ -196,7 +196,7 @@ LDLIBS  ?= $(PAHO_LIBS) $(SSH2_LIBS) -lpthread -lcrypto
 
 # ===== Phony targets =====
 .PHONY: all release debug run clean distclean print dirs \
-        test test-bin test-unit test-integration test-smoke test-ha \
+        test test-bin test-unit test-integration test-smoke test-docker test-ha \
         test-san test-san-build test-san-clean \
         coverage coverage-build coverage-clean lint check
 
@@ -254,6 +254,8 @@ test: test-bin
 			echo "==> $$t"; \
 			DOORBELL_TEST_BIN="$(BINDIR)/$(TARGET)" "$$t"; \
 		done; \
+		echo "==> tests/docker/test_docker_entrypoint.py"; \
+		python3 -m unittest discover -s tests/docker -p 'test_*.py' -v; \
 	fi
 
 test-unit: CFLAGS += $(OPT_DEBUG)
@@ -279,6 +281,10 @@ test-smoke: dirs $(BINDIR)/$(TARGET) $(SMOKE_TEST_BINS)
 		echo "==> $$t"; \
 		DOORBELL_TEST_BIN="$(BINDIR)/$(TARGET)" "$$t"; \
 	done
+
+test-docker:
+	@echo "==> tests/docker/test_docker_entrypoint.py"
+	python3 -m unittest discover -s tests/docker -p 'test_*.py' -v
 
 test-ha: CFLAGS += $(OPT_DEBUG)
 test-ha: dirs $(BINDIR)/$(TARGET)

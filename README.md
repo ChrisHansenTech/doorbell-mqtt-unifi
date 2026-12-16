@@ -274,14 +274,14 @@ Install directly from the Home Assistant App Store using the official [ChrisHans
 
 1. Click the badge above (or add `https://github.com/ChrisHansenTech/ha-apps` under **Settings → Apps → App Store → ⋮ → Repositories**).
 2. Install **Doorbell MQTT UniFi**, enter your doorbell IP/hostname and UniFi Protect Recovery Code in the **Configuration** tab, and start the App.
-3. Automatic Mosquitto MQTT broker discovery, persistent storage (`/addon_configs/<slug>`), Samba/Studio Code Server file management, native logs, updates, and Home Assistant backup/restore work out of the box.
+3. Automatic Mosquitto MQTT broker discovery, persistent storage (`/addon_configs/<slug>`), Samba/Studio Code Server file management, native logs, updates, and Home Assistant backup/restore work out of the box. On a fresh installation, a ready-to-use `Christmas` example profile and preset are seeded automatically (existing installations and user removals are preserved).
 4. Create new profiles without writing JSON or converting assets manually by configuring animations/sounds in UniFi Protect, pressing **Download Assets** in Home Assistant, moving the downloaded folder under `profiles/`, and adding it in the native App Configuration UI.
 
 See the authoritative [Home Assistant App Documentation (`DOCS.md`)](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md) for the complete Home Assistant App setup, configuration reference, profile creation workflow, SFX management, Docker migration, and troubleshooting guide (and [docs/home-assistant-app.md](docs/home-assistant-app.md) for architecture, release automation, and contributor testing details).
 
 ### Option 2: Standalone Docker
 
-On first startup, if `/config/config.json` does not exist, the container generates a sample configuration file.
+On first startup, if `/config/config.json` does not exist, the container seeds a sample configuration file (with a `Christmas` preset) and copies the bundled `christmas` example profile into `/profiles/christmas/` (without overwriting any existing files or recreating deleted profiles on subsequent restarts).
 
 Required environment variable:
 

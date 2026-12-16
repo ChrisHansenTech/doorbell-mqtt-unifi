@@ -178,6 +178,47 @@ ha_init_storage() {
     return 0
 }
 
+# Seed bundled default example profiles on first installation (when DOORBELL_CONFIG_PATH
+# does not yet exist). Uses atomic staging so interrupted initialization recovers cleanly
+# without overwriting pre-existing user profiles.
+ha_seed_default_profiles() {
+    _defaults_dir="${HA_DEFAULTS_DIR:-/defaults}"
+    _src_christmas="${_defaults_dir}/profiles/christmas"
+    _dst_christmas="${DOORBELL_PROFILES_DIR}/christmas"
+
+    if [ ! -d "$_src_christmas" ]; then
+        ha_log_debug "Bundled default profile '${_src_christmas}' not present; skipping default profile seeding."
+        return 0
+    fi
+
+    for _stale in "${DOORBELL_PROFILES_DIR}"/.christmas.tmp.*; do
+        if [ -e "$_stale" ] || [ -L "$_stale" ]; then
+            rm -rf "$_stale"
+        fi
+    done
+
+    if [ -e "$_dst_christmas" ] || [ -L "$_dst_christmas" ]; then
+        ha_log_info "Existing profile directory '${_dst_christmas}' found during first initialization; preserving existing files."
+        return 0
+    fi
+
+    _tmp_christmas="${DOORBELL_PROFILES_DIR}/.christmas.tmp.$$"
+    if ! cp -R "$_src_christmas" "$_tmp_christmas"; then
+        rm -rf "$_tmp_christmas"
+        ha_log_error "Failed to seed default 'christmas' profile into '${DOORBELL_PROFILES_DIR}'."
+        return 1
+    fi
+
+    if ! mv "$_tmp_christmas" "$_dst_christmas"; then
+        rm -rf "$_tmp_christmas"
+        ha_log_error "Failed to finalize default 'christmas' profile at '${_dst_christmas}'."
+        return 1
+    fi
+
+    ha_log_info "Seeded default 'christmas' profile into '${_dst_christmas}'."
+    return 0
+}
+
 # Translate /data/options.json into /data/config.json (0600, no secrets) and runtime env vars.
 ha_prepare_runtime() {
     _options_path="${HA_OPTIONS_PATH:-/data/options.json}"
@@ -396,6 +437,12 @@ ha_prepare_runtime() {
     _resolved_default_assets_dir=$(ha_resolve_default_assets_dir "$_raw_default_assets_dir" "$DOORBELL_PROFILES_DIR") || return 1
 
     # 8. Build sanitized runtime config.json atomically with mode 0600 (ZERO secrets on disk)
+    for _stale_cfg in "${DOORBELL_CONFIG_PATH}".tmp.*; do
+        if [ -e "$_stale_cfg" ] || [ -L "$_stale_cfg" ]; then
+            rm -f "$_stale_cfg"
+        fi
+    done
+
     _tmp_cfg="${DOORBELL_CONFIG_PATH}.tmp.$$"
     (
         umask 077
@@ -499,6 +546,14 @@ ha_prepare_runtime() {
     }
 
     chmod 0600 "$_tmp_cfg"
+
+    if [ ! -f "$DOORBELL_CONFIG_PATH" ]; then
+        ha_seed_default_profiles || {
+            rm -f "$_tmp_cfg"
+            return 1
+        }
+    fi
+
     mv -f "$_tmp_cfg" "$DOORBELL_CONFIG_PATH" || {
         rm -f "$_tmp_cfg"
         ha_log_error "Failed to install generated runtime configuration at '${DOORBELL_CONFIG_PATH}'."

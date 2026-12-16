@@ -381,7 +381,9 @@ void test_config_loads_example_config_cleanly(void) {
     config_t cfg = {0};
     TEST_ASSERT_TRUE(config_load("config.example.json", &cfg));
     TEST_ASSERT_EQUAL_INT(UNIFI_APPLY_IPC, cfg.unifi_cfg.apply_method);
-    TEST_ASSERT_EQUAL_UINT(4, cfg.preset_cfg.count);
+    TEST_ASSERT_EQUAL_UINT(1, cfg.preset_cfg.count);
+    TEST_ASSERT_EQUAL_STRING("Christmas", cfg.preset_cfg.items[0].display_name);
+    TEST_ASSERT_EQUAL_STRING("christmas", cfg.preset_cfg.items[0].directory);
     TEST_ASSERT_EQUAL_INT(100, cfg.sfx_preset_cfg.default_volume);
     TEST_ASSERT_FALSE(cfg.default_assets_cfg.enabled);
     config_free(&cfg);

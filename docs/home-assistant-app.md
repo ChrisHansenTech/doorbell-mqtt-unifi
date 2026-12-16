@@ -17,7 +17,7 @@ This document preserves technical architecture, runtime path mappings, release a
 - **`ChrisHansenTech/doorbell-mqtt-unifi`** *(this repository)*: Authoritative C11 application source code, automated tests, standalone Docker image (`Dockerfile`), Home Assistant App runtime image (`ha/Dockerfile` + `ha/run.sh` + `ha/lib/translate_config.sh`), and CI/release workflows.
 - **`ChrisHansenTech/ha-apps`**: Home Assistant App Store distribution repository (`repository.yaml`, `doorbell-mqtt-unifi/config.yaml`, `translations/en.yaml`, `README.md`, `DOCS.md`, `CHANGELOG.md`, `icon.png`, `logo.png`, schema validation, and release/testing sync workflows).
 
-The Home Assistant App container (`ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:<version>`) copies the exact compiled `/app/doorbell-mqtt-unifi` binary and `/app/test-profile` from the versioned standalone container image (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:<version>`) onto `debian:bookworm-slim` with `curl` and `jq`. Standalone Docker images remain completely free of Home Assistant dependencies.
+The Home Assistant App container (`ghcr.io/chrishansentech/doorbell-mqtt-unifi-ha:<version>`) copies the exact compiled `/app/doorbell-mqtt-unifi` binary, `/app/test-profile`, and default assets from the versioned standalone container image (`ghcr.io/chrishansentech/doorbell-mqtt-unifi:<version>`) onto `debian:bookworm-slim` with `curl` and `jq`. Standalone Docker images remain completely free of Home Assistant dependencies.
 
 ### Runtime Configuration, Secret Isolation & Storage Mapping
 

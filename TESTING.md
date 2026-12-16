@@ -91,6 +91,7 @@ make test
 make test-unit          # Unit tests only
 make test-integration   # Integration tests only
 make test-smoke         # Startup & deployment smoke tests only
+make test-docker        # Standalone Docker entrypoint first-run seeding tests
 make test-ha            # Home Assistant App wrapper & config translation tests
 ```
 

@@ -27,6 +27,8 @@ docker run -d \
 
 ## Step 2: Edit Configuration
 
+On first startup (when `/config/config.json` does not exist), the container seeds a default `config.json` (including a ready-to-use `Christmas` preset) and copies the bundled example profile into `/profiles/christmas/`.
+
 Edit:
 
 ```

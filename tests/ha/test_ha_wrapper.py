@@ -107,10 +107,12 @@ class TestHAWrapper(unittest.TestCase):
         self.config_dir = self.tmp / "config"
         self.media_dir = self.tmp / "media"
         self.runtime_tmp = self.tmp / "runtime-tmp"
+        self.defaults_dir = self.tmp / "defaults"
         self.data_dir.mkdir(parents=True)
         self.config_dir.mkdir(parents=True)
         self.media_dir.mkdir(parents=True)
         self.runtime_tmp.mkdir(parents=True)
+        shutil.copytree(REPO_ROOT / "profiles" / "christmas", self.defaults_dir / "profiles" / "christmas")
 
         # Create a fake CA bundle file for offline TLS tests
         self.fake_ca = self.tmp / "ca-certificates.crt"
@@ -190,6 +192,7 @@ class TestHAWrapper(unittest.TestCase):
                 "HA_CONFIG_DIR": str(self.config_dir),
                 "HA_MEDIA_DIR": str(self.media_dir),
                 "HA_TMP_DIR": str(self.runtime_tmp),
+                "HA_DEFAULTS_DIR": str(self.defaults_dir),
                 "HA_SYSTEM_CA_FILE": str(self.fake_ca),
                 "HA_APP_BIN": str(app_bin or self.stub_bin),
             }
@@ -451,6 +454,136 @@ class TestHAWrapper(unittest.TestCase):
         self.assertEqual(sound_file.read_bytes(), b"OggS-user-audio-bytes")
         self.assertEqual(state_file.read_text(encoding="utf-8"), '{"schemaVersion":1,"profileName":"Christmas"}\n')
 
+    def test_first_install_seeds_christmas_profile_and_preserves_deletions_on_restart(self) -> None:
+        self.write_options(
+            self.base_options(
+                mqtt_auto_discover=False,
+                mqtt_host="127.0.0.1",
+                presets=[{"name": "Christmas", "directory": "christmas"}],
+            )
+        )
+        res1 = self.run_wrapper()
+        self.assertEqual(res1.returncode, 0, msg=res1.stderr)
+        self.assertIn("Seeded default 'christmas' profile", res1.stderr)
+
+        seeded_dir = self.config_dir / "profiles" / "christmas"
+        src_dir = REPO_ROOT / "profiles" / "christmas"
+        for filename in ("profile.json", "christmas.png", "christmas.ogg"):
+            self.assertTrue((seeded_dir / filename).is_file(), f"Missing seeded file {filename}")
+            self.assertEqual((seeded_dir / filename).read_bytes(), (src_dir / filename).read_bytes())
+
+        cfg1 = self.read_generated_config()
+        self.assertEqual(cfg1["presets"], [{"name": "Christmas", "directory": "christmas"}])
+
+        # User deletes seeded profile and removes preset; restart/upgrade must preserve both removals
+        shutil.rmtree(seeded_dir)
+        self.write_options(
+            self.base_options(
+                mqtt_auto_discover=False,
+                mqtt_host="127.0.0.1",
+                presets=[],
+            )
+        )
+        res2 = self.run_wrapper()
+        self.assertEqual(res2.returncode, 0, msg=res2.stderr)
+        self.assertFalse(seeded_dir.exists(), "Deleted christmas profile must not be recreated on restart")
+        cfg2 = self.read_generated_config()
+        self.assertEqual(cfg2["presets"], [])
+
+    def test_first_install_seeds_christmas_even_when_preset_removed_before_first_start(self) -> None:
+        self.write_options(
+            self.base_options(
+                mqtt_auto_discover=False,
+                mqtt_host="127.0.0.1",
+                presets=[],
+            )
+        )
+        res = self.run_wrapper()
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        seeded_dir = self.config_dir / "profiles" / "christmas"
+        self.assertTrue((seeded_dir / "profile.json").is_file())
+        self.assertTrue((seeded_dir / "christmas.png").is_file())
+        self.assertTrue((seeded_dir / "christmas.ogg").is_file())
+
+        cfg = self.read_generated_config()
+        self.assertEqual(cfg["presets"], [], "Removed preset must not be restored in generated config")
+
+    def test_interrupted_first_initialization_recovers_cleanly(self) -> None:
+        # 1. Failed pre-config start (missing doorbell_host) must not seed or create config.json
+        self.write_options(self.base_options(doorbell_host="", mqtt_auto_discover=False, mqtt_host="127.0.0.1"))
+        res_fail = self.run_wrapper()
+        self.assertNotEqual(res_fail.returncode, 0)
+        self.assertFalse((self.data_dir / "config.json").exists())
+        self.assertFalse((self.config_dir / "profiles" / "christmas").exists())
+
+        # 2. Simulate interrupted copy leaving stale staging artifacts without config.json or christmas/
+        stale_profile_tmp = self.config_dir / "profiles" / ".christmas.tmp.99999"
+        stale_profile_tmp.mkdir(parents=True)
+        (stale_profile_tmp / "partial.png").write_bytes(b"partial")
+        stale_cfg_tmp = self.data_dir / "config.json.tmp.99999"
+        stale_cfg_tmp.write_text("{truncated", encoding="utf-8")
+
+        self.write_options(
+            self.base_options(
+                mqtt_auto_discover=False,
+                mqtt_host="127.0.0.1",
+                presets=[{"name": "Christmas", "directory": "christmas"}],
+            )
+        )
+        res_recover = self.run_wrapper()
+        self.assertEqual(res_recover.returncode, 0, msg=res_recover.stderr)
+        self.assertFalse(stale_profile_tmp.exists(), "Stale profile staging dir should be cleaned up")
+        self.assertFalse(stale_cfg_tmp.exists(), "Stale config temp file should be cleaned up")
+        self.assertTrue((self.config_dir / "profiles" / "christmas" / "profile.json").is_file())
+        self.assertTrue((self.data_dir / "config.json").is_file())
+
+        # 3. Simulate interruption after christmas/ was placed but before config.json existed
+        (self.data_dir / "config.json").unlink()
+        custom_marker = self.config_dir / "profiles" / "christmas" / "profile.json"
+        custom_marker.write_text('{"schemaVersion":1,"preserved":true}\n', encoding="utf-8")
+
+        res_partial = self.run_wrapper()
+        self.assertEqual(res_partial.returncode, 0, msg=res_partial.stderr)
+        self.assertEqual(custom_marker.read_text(encoding="utf-8"), '{"schemaVersion":1,"preserved":true}\n')
+        self.assertTrue((self.data_dir / "config.json").is_file())
+
+    def test_first_install_skips_seeding_gracefully_when_defaults_absent(self) -> None:
+        empty_defaults = self.tmp / "empty-defaults"
+        empty_defaults.mkdir()
+        self.write_options(self.base_options(mqtt_auto_discover=False, mqtt_host="127.0.0.1"))
+        res = self.run_wrapper(extra_env={"HA_DEFAULTS_DIR": str(empty_defaults)})
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertFalse((self.config_dir / "profiles" / "christmas").exists())
+        self.assertTrue((self.data_dir / "config.json").is_file())
+
+    def test_failed_christmas_seed_does_not_create_config_and_recovers(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("chmod read-only test requires non-root user")
+
+        profiles_dir = self.config_dir / "profiles"
+        profiles_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(profiles_dir, stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            self.write_options(
+                self.base_options(
+                    mqtt_auto_discover=False,
+                    mqtt_host="127.0.0.1",
+                    presets=[{"name": "Christmas", "directory": "christmas"}],
+                )
+            )
+            res_fail = self.run_wrapper()
+            self.assertNotEqual(res_fail.returncode, 0)
+            self.assertFalse((self.data_dir / "config.json").exists())
+            self.assertEqual(list(self.data_dir.glob("config.json.tmp.*")), [])
+        finally:
+            os.chmod(profiles_dir, 0o755)
+
+        res_ok = self.run_wrapper()
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+        self.assertTrue((profiles_dir / "christmas" / "profile.json").is_file())
+        self.assertTrue((self.data_dir / "config.json").is_file())
+
     def test_supervisor_discovery_error_cases(self) -> None:
         self.write_options(self.base_options())
 
@@ -572,6 +705,7 @@ class TestHAWrapper(unittest.TestCase):
                     "HA_CONFIG_DIR": str(self.config_dir),
                     "HA_MEDIA_DIR": str(self.media_dir),
                     "HA_TMP_DIR": str(self.runtime_tmp),
+                    "HA_DEFAULTS_DIR": str(self.defaults_dir),
                     "HA_SYSTEM_CA_FILE": str(self.fake_ca),
                     "HA_SUPERVISOR_URL": srv.url,
                     "SUPERVISOR_TOKEN": state.expected_token,
@@ -587,8 +721,15 @@ class TestHAWrapper(unittest.TestCase):
                 text=True,
             )
             try:
-                # Allow startup, config load, and MQTT loop entry
-                time.sleep(0.5)
+                # Wait for wrapper initialization (config.json installed) before allowing binary startup
+                deadline = time.monotonic() + 5.0
+                cfg_path = self.data_dir / "config.json"
+                while time.monotonic() < deadline and not cfg_path.is_file():
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(cfg_path.is_file(), "Wrapper did not finish generating config.json in time")
+                time.sleep(0.3)
                 self.assertIsNone(proc.poll(), "Service exited prematurely during startup")
                 proc.send_signal(signal.SIGTERM)
                 stdout, stderr = proc.communicate(timeout=10)

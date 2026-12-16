@@ -1,5 +1,5 @@
 # Home Assistant App runtime image for doorbell-mqtt-unifi.
-# Reuses the compiled binary and test-profile from the published standalone image
+# Reuses the compiled binary, test-profile, and default assets from the published standalone image
 # without modifying standalone Docker or inheriting standalone VOLUME declarations.
 
 ARG BASE_IMAGE=ghcr.io/chrishansentech/doorbell-mqtt-unifi
@@ -27,6 +27,7 @@ WORKDIR /app
 
 COPY --from=app-source /app/doorbell-mqtt-unifi /app/doorbell-mqtt-unifi
 COPY --from=app-source /app/test-profile/ /app/test-profile/
+COPY --from=app-source /defaults/profiles/christmas/ /defaults/profiles/christmas/
 
 COPY ha/lib/translate_config.sh /ha/lib/translate_config.sh
 COPY ha/run.sh /ha/run.sh
