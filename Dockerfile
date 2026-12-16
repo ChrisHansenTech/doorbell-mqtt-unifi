@@ -36,6 +36,7 @@ WORKDIR /app
 COPY --from=builder /build/bin/doorbell-mqtt-unifi /app/doorbell-mqtt-unifi
 
 COPY config.example.json /defaults/config.json
+COPY profiles/christmas/ /defaults/profiles/christmas/
 
 COPY test-profile/ /app/test-profile/
 
