@@ -268,14 +268,18 @@ SSH username.
 
 Default: `UNIFI_PROTECT_RECOVERY_CODE`
 
-Name of the environment variable containing the SSH password.
-This value is the **variable name**, not the password itself.
+Name of the environment variable containing the SSH password — your **UniFi Protect Recovery Code** (**UniFi Protect → Settings → System → Advanced → Recovery Code**), which UniFi Protect uses as the SSH password for the doorbell's `ubnt` account.
+
+This value must be the **environment variable name**, **never** the recovery code itself.
 
 Example:
 
 ```bash
--e UNIFI_PROTECT_RECOVERY_CODE="your_password_here"
+-e UNIFI_PROTECT_RECOVERY_CODE="your_recovery_code_here"
 ```
+
+- **Security:** Treat the recovery code as a sensitive password. Never store it in `config.json`, commit it to version control, or share it in screenshots, logs, GitHub issues, or public compose files.
+- **Troubleshooting:** If the environment variable is unset/empty, logs report `Environment variable 'UNIFI_PROTECT_RECOVERY_CODE' is not set or empty. SSH Authentication cannot proceed.` If the recovery code is incorrect, logs report `Authentication failed for user 'ubnt'` and Home Assistant's **Last error** sensor reports `ERROR_SSH_CONNECTION_FAILED` (`3001`: `SSH authentication failed`). Verify the code in UniFi Protect (checking for stray spaces), confirm SSH is enabled, and restart the container.
 
 ## UniFi Configuration
 

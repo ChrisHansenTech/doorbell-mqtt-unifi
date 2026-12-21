@@ -12,6 +12,10 @@ It enables fast, local-only control of custom animations, sounds, and profile as
 
 Designed for reliability, speed, and clean Home Assistant integration.
 
+![UniFi Protect G4 Doorbell Pro displaying a custom welcome animation alongside Home Assistant MQTT device controls and profile validation status](docs/images/doorbell-ha-demo.webp)
+
+*Physical UniFi Protect G4 Doorbell Pro running a custom welcome animation alongside the discovered Home Assistant MQTT device and profile controls.*
+
 > **Release Channels**
 > - `:latest` → Stable release  
 > - `:dev` → Development/nightly build (may contain bugs)
@@ -33,7 +37,7 @@ Designed for reliability, speed, and clean Home Assistant integration.
 - Ad-hoc doorbell SFX
 - Native Home Assistant MQTT Discovery integration
 - Clean multi-doorbell support (one container per device)
-- Docker-first deployment model
+- First-class **Home Assistant App** (HAOS / Supervised) and **Standalone Docker** deployments
 
 No polling. No background agent on the doorbell. No cloud round trips.
 
@@ -138,16 +142,15 @@ The service publishes MQTT discovery payloads so Home Assistant automatically cr
 
 Entities include:
 
-- Preset Profile selector
-- Custom Profile Directory input
-- Download Assets button
-- Test Config button
-- Last Applied Profile sensor
-- Last Error sensor
-- Status sensor
-- Last Asset Download timestamp sensor
+- **Controls:** **Asset download** button, **SFX presets** selector
+- **Configuration:** **Presets** selector, **Custom directory** text input, **Reapply last profile** button, **Test config** button, **Validate profile** button
+- **Sensors & Diagnostics:** **Last applied profile**, **Last asset download** timestamp, **Last error**, **Profile validation**, **Status**
 
-Automation is fully local via MQTT.
+<img src="docs/images/ha-mqtt-device.webp" alt="Home Assistant MQTT device page for UniFi Doorbell MQTT Service showing Asset download, SFX presets, Last applied profile, Custom directory, Presets, Reapply last profile, Test config, Validate profile, Last asset download, Last error, Profile validation, and Status entities" width="640" />
+
+*Discovered Home Assistant MQTT device page showing profile controls, ad-hoc SFX selector, validation buttons, and diagnostic sensors.*
+
+Automation is fully local via MQTT. See [docs/home-assistant.md](docs/home-assistant.md) for the complete entity reference and automation examples.
 
 ## Profile Validation
 
@@ -266,6 +269,8 @@ SFX playback is mutex-protected to prevent concurrent executions.
 | **Home Assistant App** *(Recommended for HAOS / Supervised)* | Home Assistant OS and Home Assistant Supervised users | App Store installation, native configuration UI, automatic Mosquitto MQTT discovery, Studio Code Server / Samba file management, native logs, updates, and backup/restore |
 | **Standalone Docker** | Docker / Docker Compose / Portainer, Home Assistant Container/Core, or multi-doorbell setups | Lightweight standalone container (`linux/amd64`, `linux/arm64`) with zero Home Assistant dependencies |
 
+> **Warning — Do Not Run Duplicate Instances for the Same Doorbell:** Choose **either** the Home Assistant App **or** Standalone Docker for a given physical doorbell — do **not** run both simultaneously. Running two instances with the same `MQTT_INSTANCE` / `device_instance` and `MQTT_PREFIX` causes MQTT client ID disconnects and conflicting availability messages; even with different MQTT identifiers, two instances targeting the same physical doorbell will overwrite each other's active animations/sounds and trigger **Profile Validation** `mismatch` errors. Stop your standalone Docker container before starting the Home Assistant App when migrating.
+
 ### Option 1: Home Assistant App (HAOS / Supervised)
 
 Install directly from the Home Assistant App Store using the official [ChrisHansenTech/ha-apps](https://github.com/ChrisHansenTech/ha-apps) repository:
@@ -277,9 +282,16 @@ Install directly from the Home Assistant App Store using the official [ChrisHans
 3. Automatic Mosquitto MQTT broker discovery, persistent storage (`/addon_configs/<slug>`), Samba/Studio Code Server file management, native logs, updates, and Home Assistant backup/restore work out of the box. On a fresh installation, a ready-to-use `Christmas` example profile and preset are seeded automatically (existing installations and user removals are preserved).
 4. Create new profiles without writing JSON or converting assets manually by configuring animations/sounds in UniFi Protect, pressing **Download Assets** in Home Assistant, moving the downloaded folder under `profiles/`, and adding it in the native App Configuration UI.
 
-See the authoritative [Home Assistant App Documentation (`DOCS.md`)](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md) for the complete Home Assistant App setup, configuration reference, profile creation workflow, SFX management, Docker migration, and troubleshooting guide (and [docs/home-assistant-app.md](docs/home-assistant-app.md) for architecture, release automation, and contributor testing details).
+<img src="docs/images/ha-app-config.webp" alt="Home Assistant App Configuration tab for Doorbell MQTT UniFi showing masked UniFi Protect Recovery Code, automatic MQTT broker discovery, IPC apply method, and default Christmas profile preset" width="420" />
+
+*Native Home Assistant App Configuration UI with masked credentials, automatic Mosquitto discovery, and the pre-seeded Christmas preset.*
+
+- **Step-by-step walkthrough:** [Home Assistant App Setup Guide](https://chrishansen.tech/posts/doorbell-mqtt-unifi-home-assistant-app-setup/)
+- **Full reference:** [Home Assistant App Documentation (`DOCS.md`)](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md) (and [docs/home-assistant-app.md](docs/home-assistant-app.md) for architecture, release automation, and contributor testing details).
 
 ### Option 2: Standalone Docker
+
+Use standalone Docker if you run Home Assistant Container/Core, manage containers with Docker Compose/Portainer, or need **multiple doorbells** (one container per device).
 
 On first startup, if `/config/config.json` does not exist, the container seeds a sample configuration file (with a `Christmas` preset) and copies the bundled `christmas` example profile into `/profiles/christmas/` (without overwriting any existing files or recreating deleted profiles on subsequent restarts).
 
@@ -301,6 +313,37 @@ docker run -d \
 ```
 
 Restart the container after modifying `config.json`.
+
+- **Step-by-step walkthrough:** [Full Standalone Docker Setup Guide](https://chrishansen.tech/posts/doorbell-mqtt-unifi-full-setup/)
+- **Quick reference:** [docs/getting-started.md](docs/getting-started.md) and [docs/configuration.md](docs/configuration.md)
+
+## UniFi Protect Recovery Code
+
+### Why It Is Required
+
+`doorbell-mqtt-unifi` connects directly to your UniFi Protect G4 Doorbell Pro over local **SSH/SCP** (TCP port `22`, default user `ubnt`) to upload animation/sound assets, apply IPC or legacy configuration updates, download active assets, validate profiles, and play ad-hoc sound effects. UniFi Protect uses your **Recovery Code** as the SSH password for the doorbell's `ubnt` account.
+
+### Where to Find It
+
+1. Open **UniFi Protect** and ensure SSH is enabled for your doorbell.
+2. Navigate to **Settings → System → Advanced → Recovery Code** and copy the code.
+
+### How to Configure It
+
+- **Home Assistant App:** Paste the code into the masked **UniFi Protect Recovery Code** (`unifi_recovery_code`) field in the App's **Configuration** tab, click **Save**, and restart the App. Home Assistant stores it privately in `/data/options.json`, and the App wrapper passes it exclusively via the `UNIFI_PROTECT_RECOVERY_CODE` process environment variable — it is never written to `/data/config.json` or printed in logs (even at `log_level: debug`).
+- **Standalone Docker / Native Linux:** Supply the code via the `UNIFI_PROTECT_RECOVERY_CODE` environment variable (for example, via Docker Compose env/secrets or an uncommitted `.env` file). In `config.json`, `ssh.password_env` specifies only the **environment variable name** (default `"UNIFI_PROTECT_RECOVERY_CODE"`), **never** the recovery code value itself.
+
+> **Security Warning:** Your UniFi Protect Recovery Code is a sensitive authentication credential that grants local SSH access to UniFi Protect devices. Treat it as a password and **never** share it in screenshots, logs, GitHub issues, forum posts, or public configuration/compose files.
+
+### Troubleshooting Authentication Failures
+
+- **Home Assistant App fails to start with `Missing required setting 'unifi_recovery_code'`:** Populate **UniFi Protect Recovery Code** in the App **Configuration** tab, click **Save**, and start the App again.
+- **Docker / Native log shows `Environment variable 'UNIFI_PROTECT_RECOVERY_CODE' is not set or empty`:** Confirm `UNIFI_PROTECT_RECOVERY_CODE` is passed to the container/process and that `ssh.password_env` in `config.json` contains the variable *name* (not the secret value), then restart the service.
+- **Operation fails with `ERROR_SSH_CONNECTION_FAILED` (`3001`: `SSH authentication failed`) and logs show `Authentication failed for user 'ubnt'`:**
+  1. Re-copy the Recovery Code from **UniFi Protect → Settings → System → Advanced → Recovery Code** and verify there are no stray leading or trailing spaces.
+  2. Confirm SSH is enabled on the doorbell and `ssh.username` / `doorbell_username` is `ubnt` (unless intentionally customized).
+  3. Save/update the setting, restart the App or container, and press **Test config** in Home Assistant to confirm authentication succeeds.
+  4. *(If instead the operation times out after 10 seconds with `ERROR_SSH_CONNECTION_TIMEOUT` (`3003`), check network reachability and inter-VLAN firewall rules on TCP port `22`.)*
 
 ## Native Build
 
