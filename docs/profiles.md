@@ -2,25 +2,25 @@
 
 Profiles define the animation and sound assets that are uploaded to the UniFi G4 Doorbell Pro.
 
-Each profile is a directory containing a `profile.json` file and the associated media assets.
+Each profile is a directory containing a `profile.json` file and the associated media assets. The profile folder structure, `profile.json` schema, media format requirements, and default-asset precedence rules are identical across **Home Assistant App**, **Standalone Docker**, and **Native Linux** installations — only the directory location and where presets are registered differ:
 
-Profiles live under:
+| Deployment Method | Where Profiles Live | How Presets Are Registered | Apply Changes |
+| --- | --- | --- | --- |
+| **Home Assistant App** | `/addon_configs/<repo_prefix>_doorbell_mqtt_unifi/profiles/<profile-directory>/` *(container: `/config/profiles/<profile-directory>/`)* | **Profile Presets** (`presets`) in the App's **Configuration** tab *(do **not** edit `config.json` manually; see [Home Assistant App Docs](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md))* | Click **Save** and restart the App |
+| **Standalone Docker** | Mounted `/profiles/<profile-directory>/` | `presets` array in `/config/config.json` | Restart the container |
+| **Native Linux** | `$DOORBELL_PROFILES_DIR/<profile-directory>/` *(default: `/profiles/`)* | `presets` array in `$DOORBELL_CONFIG_PATH` *(default: `/config/config.json`)* | Restart the service |
 
-```
-/profiles/<profile-directory>/
-```
-
-The `<profile-directory>` must match the `directory` value configured in `config.json` under the `presets` section.
+The `<profile-directory>` folder name must match the preset's `directory` value.
 
 # Required Files
 
 Each profile directory must contain:
 
-- `profile.json`    
-- One animation file (`.png`)
-- One sound file (`.ogg` or `.wav`)
+- `profile.json`
+- An animation file (`.png`) when `welcome.enabled` is `true`
+- A sound file (`.ogg` or `.wav`) when `ringButton.enabled` is `true`
 
-The filenames referenced in `profile.json` must exactly match the files present in the profile directory.
+The filenames referenced in `profile.json` must exactly match the files present in the profile directory. *(When an asset section is disabled or omitted, you can optionally rely on shared fallback assets — see [Optional Default Assets & Precedence](#optional-default-assets--precedence) below.)*
 
 # Example `profile.json`
 
@@ -177,7 +177,10 @@ You can copy a profile directory between systems without modifying the main conf
 
 # Optional Default Assets & Precedence
 
-When `defaultAssets` is configured and enabled in `config.json` (see [Configuration Reference](configuration.md#default-assets-section-defaultassets)), profiles no longer need to duplicate shared everyday assets.
+When default assets are enabled, profiles no longer need to duplicate shared everyday assets:
+
+- **Home Assistant App:** Configure **Default / Fallback Assets** (`default_assets`) in the App's **Configuration** tab. A relative `directory` (default `"default-assets"`) resolves to `/config/profiles/default-assets` (host: `/addon_configs/<slug>/profiles/default-assets`).
+- **Standalone Docker / Native:** Configure `defaultAssets` in `config.json` (see [Configuration Reference](configuration.md#default-assets-section-defaultassets)), for example `"directory": "/profiles/default-assets"`.
 
 ## Example Shared Directory Structure
 

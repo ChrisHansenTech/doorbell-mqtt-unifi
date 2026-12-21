@@ -32,6 +32,7 @@ Run the full applicable validation suite after your final edit:
 ```bash
 make lint
 make test
+make test-ha
 make coverage
 make release
 ```
@@ -41,3 +42,29 @@ Verify that:
 - Coverage changes for modified `src/*.c` files (line, function, and branch coverage) are reviewed and reported.
 - Strict C11 compilation (`-Wall -Wextra -Werror -Wpedantic`) succeeds for both test binaries and the release binary without coverage instrumentation in the release binary.
 - No temporary files, mutation experiments, or generated coverage artifacts (`coverage/`, `build-cov/`, `bin-cov/`, `*.gcda`, `*.gcno`) are left untracked in git.
+
+## 5. Branching, Merge Strategy, Release Synchronization, and Branch Cleanup
+
+### Permanent vs. Temporary Branches
+- **`ChrisHansenTech/doorbell-mqtt-unifi`**:
+  - **Permanent branches (NEVER delete or force-push):** `main` (production releases) and `dev` (default integration branch).
+  - **Temporary branches:** Feature/fix/docs branches branched from `dev` (e.g., `issue/<number>-<slug>`, `feat/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>`) and ephemeral release-candidate branches (`ha-rc/<version>`).
+- **Companion `ChrisHansenTech/ha-apps` repository**:
+  - **Permanent branches (NEVER delete or force-push):** `main` (stable Home Assistant App Store branch) and `testing` (dedicated release candidate testing branch for `#testing`).
+  - **Temporary branches:** App feature/update branches (e.g., `feat/<slug>`, `release/<app>-<version>`).
+
+### Pull Requests and Merge Strategy
+- **Always use Pull Requests** for changes targeting `dev` or `main` — never bypass branch protection rules with direct pushes to protected branches.
+- **Feature / fix / docs PRs → `dev`:** Use **squash merge** (`gh pr merge --squash --delete-branch`) to keep `dev` history clean and linear.
+- **Release PRs (`dev` → `main`):** Use **squash merge** (`gh pr merge --squash`) without deleting `dev`.
+- **Post-release synchronization (`main` → `dev`):** Immediately after a production release is merged and tagged on `main`, synchronize `main` back into `dev` using a **regular merge commit** (`gh pr merge --merge --delete-branch`) through a pull request (e.g., via a `chore/sync-main-into-dev` branch). **NEVER** squash-merge `main` back into `dev`, as squashing breaks shared commit ancestry and causes repeated conflicts on future releases.
+
+### Release Tagging and Publication Safeguards
+- Create annotated semantic version tags (`vX.Y.Z`) strictly on `main` after the release PR is merged and all CI checks pass.
+- **NEVER** move, delete, or overwrite an existing published release tag or published container image version tag.
+- Verify published multi-architecture (`linux/amd64`, `linux/arm64`) container images are publicly pullable on GHCR **before** merging stable App metadata into `ChrisHansenTech/ha-apps` `main`.
+
+### Post-Merge and Post-Release Branch Cleanup
+- Delete temporary remote and local feature, documentation, sync, and release-candidate branches **only after confirming** their changes are integrated into `dev`/`main` (or explicitly superseded).
+- Prune stale remote-tracking references (`git fetch --prune`) and verify `git branch -vv` / `git branch -r` contain only permanent branches plus active in-progress work.
+- Preserve permanent branches (`main` and `dev` in `doorbell-mqtt-unifi`; `main` and `testing` in `ha-apps`) at all times.

@@ -8,6 +8,8 @@ Once the container is running and connected to MQTT, the device will appear unde
 
 If the device or entities are deleted, simply restart the service and they will be recreated.
 
+> **Deployment path & configuration note:** Examples below use standalone Docker paths (`/profiles/`, `/config/state/`) and `config.json`. If you run the **Home Assistant App**, configure presets, SFX presets, and default assets in the App's **Configuration** tab (do not edit `config.json`), and access persistent files under `/addon_configs/<repo_prefix>_doorbell_mqtt_unifi/` (`profiles/`, `sounds/`, `state/`) — see the [Home Assistant App Documentation](https://github.com/ChrisHansenTech/ha-apps/blob/main/doorbell-mqtt-unifi/DOCS.md).
+
 # Device Overview
 
 Device name:
@@ -16,6 +18,10 @@ Device name:
 - If using a custom instance: `UniFi Doorbell MQTT Service (<instance>)`
 
 All entities listed below belong to this device.
+
+<img src="images/ha-mqtt-device.webp" alt="Home Assistant MQTT device page for UniFi Doorbell MQTT Service showing Controls, Sensors, Configuration, Diagnostic, and Related automation cards" width="640" />
+
+*Home Assistant MQTT device page showing discovered controls, preset selectors, validation buttons, and diagnostic sensors.*
 
 # Main Controls
 
@@ -139,9 +145,10 @@ If the test succeeds, you know the service is properly configured and ready to u
 
 If it fails, check:
 
-- `ssh.host` in `config.json`
-- The `UNIFI_PROTECT_RECOVERY_CODE` environment variable
-- Network connectivity between the container and the doorbell
+- `ssh.host` in `config.json` (or **Doorbell Host** in the Home Assistant App Configuration tab)
+- Your UniFi Protect Recovery Code (`UNIFI_PROTECT_RECOVERY_CODE` in Docker, or **UniFi Protect Recovery Code** in the Home Assistant App) — authentication failures report `ERROR_SSH_CONNECTION_FAILED` (`3001`: `SSH authentication failed`)
+- Network connectivity and firewall rules on TCP port `22` between the host and the doorbell (timeouts after 10 seconds report `ERROR_SSH_CONNECTION_TIMEOUT` (`3003`))
+- See [UniFi Protect Recovery Code](../README.md#unifi-protect-recovery-code) for full SSH authentication troubleshooting.
 
 The **Status** and **Last Error** sensors will provide feedback if something goes wrong.
 
